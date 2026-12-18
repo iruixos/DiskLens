@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://iruixos.com/"><img src="https://img.shields.io/badge/website-iruixos.com-00a884?style=flat-square" alt="Visit iruixos.com" /></a>
+  <a href="https://iruixos.com/#disklens"><img src="https://img.shields.io/badge/website-iruixos.com-00a884?style=flat-square" alt="Visit DiskLens on iruixos.com" /></a>
   <a href="https://github.com/iruixos/DiskLens/releases/latest"><img src="https://img.shields.io/github/v/release/iruixos/DiskLens?style=flat-square&amp;color=00a884&amp;display_name=release" alt="Latest DiskLens release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/iruixos/DiskLens?style=flat-square&amp;color=f07832" alt="MIT license" /></a>
   <a href="https://github.com/iruixos/DiskLens/releases"><img src="https://img.shields.io/github/downloads/iruixos/DiskLens/total?style=flat-square&amp;color=00a884" alt="Total downloads of GitHub release assets" /></a>
