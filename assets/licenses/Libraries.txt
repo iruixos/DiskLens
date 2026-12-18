@@ -1,0 +1,9 @@
+Qt and other libraries
+
+The DiskLens AppImage uses the shared Qt 6 libraries under the GNU Lesser General Public License, version 3 (LGPLv3). The menu above includes the LGPLv3 and the GNU GPLv3 it incorporates.
+
+You may use a compatible modified Qt library. Extract a copy of the AppImage with --appimage-extract, replace the appropriate shared libraries in squashfs-root/usr/lib and run squashfs-root/AppRun as your regular user. You can also build DiskLens from source against your own Qt installation.
+
+The source ZIP contains the DiskLens and admin helper sources. The separate third-party source archive on the same GitHub release includes the Debian sources, patches, build instructions and AppImage launcher sources.
+
+After extraction, see usr/share/doc/disklens/THIRD_PARTY.md for instructions, PORTABLE-PACKAGES.tsv for library versions and usr/share/licenses for individual copyright notices. Native builds use the libraries installed on your system.

@@ -1,0 +1,16 @@
+[Unit]
+Description=DiskLens one-time read-only disk scan
+
+[Service]
+Type=dbus
+BusName=com.iruixos.DiskLens1
+ExecStart=/usr/libexec/disklens-scan
+User=root
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_FOWNER
+RestrictAddressFamilies=AF_UNIX
+RestrictRealtime=yes
+LockPersonality=yes
+LimitCORE=0
+Nice=15
+IOSchedulingClass=idle

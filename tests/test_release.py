@@ -1,0 +1,78 @@
+"""Check folder contents independently from artifact and digest verification."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from release import inventory, verify_guides
+
+
+class InventoryTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dist = Path(temp.name)
+        self.image = "DiskLens-1.2.3-x86_64.AppImage"
+        for name in (self.image, "disklens-admin-1.2.3-1-x86_64.pkg.tar.zst",
+                     "disklens-admin_1.2.3-1_amd64.deb", "disklens-admin-1.2.3-1.x86_64.rpm"):
+            (self.dist / name).touch()
+            (self.dist / (name + ".sha256")).touch()
+        for name in ("DiskLens-1.2.3-linux-x86_64", "DiskLens-1.2.3-linux-x86_64.tar.gz",
+                     "DiskLens-1.2.3-source.zip", "SHA256SUMS"):
+            (self.dist / name).touch()
+
+    def check(self, revision=1):
+        return inventory(self.dist, "1.2.3", revision)
+
+    def test_old_release_path_or_label_in_guides(self):
+        text = ("release-1.2.3 DiskLens-1.2.3-x86_64.AppImage dist/1.2.3/ "
+                "DiskLens-1.2.3-source.zip DiskLens-1.2.3-third-party-sources.tar")
+        (self.dist / "CHANGELOG.md").write_text("## 1.2.3\n")
+        for guide in ("README.md", "UPDATES.md", "THIRD_PARTY.md"):
+            (self.dist / guide).write_text(text)
+        verify_guides(self.dist, "1.2.3", 1)
+        for stale in (text + " dist/1.2.2/", text.replace("release-1.2.3", "release-1.2.2")):
+            (self.dist / "UPDATES.md").write_text(stale)
+            with self.assertRaises(ValueError):
+                verify_guides(self.dist, "1.2.3", 1)
+
+    def test_metadata_requires_both_files(self):
+        self.assertFalse(self.check()[-1])
+        (self.dist / "updates-v1.json").touch()
+        with self.assertRaises(ValueError):
+            self.check()
+        (self.dist / "updates-v1.json.sig").touch()
+        with self.assertRaises(ValueError):
+            self.check()
+        (self.dist / "DiskLens-1.2.3-third-party-sources.tar").touch()
+        self.assertEqual(len(self.check()[-1]), 2)
+        (self.dist / "updates-v1.json").unlink()
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_rejects_extra_missing_and_indirect_entries(self):
+        for name in (".hidden", "debug.log", "DiskLens-1.2.2-source.zip", "DiskLens-1.2.3-x86_64-v2.AppImage"):
+            extra = self.dist / name
+            extra.touch()
+            with self.assertRaises(ValueError):
+                self.check()
+            extra.unlink()
+        for file in list(self.dist.iterdir()):
+            file.unlink()
+            with self.assertRaises(ValueError):
+                self.check()
+            file.symlink_to(next(path for path in self.dist.iterdir() if path.is_file()))
+            with self.assertRaises(ValueError):
+                self.check()
+            file.unlink()
+            file.touch()
+        (self.dist / "unpacked").mkdir()
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_exact_revision_and_cpu_edition(self):
+        other = "DiskLens-1.2.3-x86_64-v3-r2.AppImage"
+        for ending in ("", ".sha256"):
+            (self.dist / (self.image + ending)).rename(self.dist / (other + ending))
+        with self.assertRaises(ValueError):
+            self.check()
+        self.assertEqual(self.check(2)[4].name, other)

@@ -1,0 +1,20 @@
+<RCC><qresource>
+  <file>brand-cube.svg</file>
+  <file>brand-wordmark.svg</file>
+  <file>disklens.svg</file>
+  <file>chevron.svg</file>
+  <file>chevron-light.svg</file>
+  <file>checked.svg</file>
+  <file>partial.svg</file>
+  <file>LICENSE-iruixos.txt</file>
+  <file>licenses/Libraries.txt</file>
+  <file>licenses/LGPL-3</file>
+  <file>licenses/GPL-3</file>
+  <file alias="runtime/runtime-LICENSE">../packaging/appimage/runtime-licenses/runtime-LICENSE</file>
+  <file alias="runtime/libfuse-LGPL2.txt">../packaging/appimage/runtime-licenses/libfuse-LGPL2.txt</file>
+  <file alias="runtime/mimalloc-LICENSE">../packaging/appimage/runtime-licenses/mimalloc-LICENSE</file>
+  <file alias="runtime/musl-COPYRIGHT">../packaging/appimage/runtime-licenses/musl-COPYRIGHT</file>
+  <file alias="runtime/squashfuse-LICENSE">../packaging/appimage/runtime-licenses/squashfuse-LICENSE</file>
+  <file alias="runtime/zlib-LICENSE">../packaging/appimage/runtime-licenses/zlib-LICENSE</file>
+  <file alias="runtime/zstd-LICENSE">../packaging/appimage/runtime-licenses/zstd-LICENSE</file>
+</qresource></RCC>

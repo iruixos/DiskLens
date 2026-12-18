@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>DiskLens</title>
+  <defs>
+    <linearGradient id="glow" x1="0" x2="1" y1="0" y2=".65">
+      <stop stop-color="#ff3cac"/><stop offset=".55" stop-color="#ff617f"/><stop offset="1" stop-color="#ff994a"/>
+    </linearGradient>
+    <linearGradient id="shiny" x1="0" x2=".8" y1="0" y2=".8">
+      <stop stop-color="#fff9f7"/><stop offset="1" stop-color="#ffcc8c"/>
+    </linearGradient>
+  </defs>
+  <g stroke="#201520" stroke-width="5" fill="url(#glow)">
+    <path d="M6 69v21c0 25 96 25 96 0V69Z"/>
+    <path d="M6 44v21c0 25 96 25 96 0V44Z"/>
+    <path d="M6 22c0-24 96-24 96 0v19c0 25-96 25-96 0Z"/>
+    <ellipse cx="54" cy="22" rx="48" ry="18"/>
+  </g>
+  <ellipse cx="54" cy="22" rx="17" ry="6" fill="#43182e"/>
+  <g stroke-linecap="round" stroke="#201520" fill="#291927" stroke-width="21">
+    <path d="M95 94l21 21"/><circle cx="78" cy="77" r="25"/>
+  </g>
+  <g fill="none" stroke="url(#shiny)" stroke-width="10" stroke-linecap="round">
+    <path d="M95 94l21 21"/><circle cx="78" cy="77" r="25"/>
+  </g>
+  <path d="M65 77q1-11 12-13" fill="none" stroke="#ff9db2" stroke-linecap="round" stroke-width="4"/>
+</svg>

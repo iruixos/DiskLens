@@ -1,0 +1,233 @@
+// Synthetic data only. Never enumerate the machine running this test.
+#include "navigation.hpp"
+#include <QApplication>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QTimer>
+#include <QTreeView>
+#include <algorithm>
+#include <cassert>
+#include <iostream>
+#include <semaphore>
+#include <sys/resource.h>
+#include <thread>
+
+using namespace lens;
+
+static Report synthetic(int folders,int files,bool reverse=false) {
+    Report r;
+    r.volumes.push_back({33,"/fixture","/dev/test","ext4","/"});
+    r.perVolume.resize(1);
+    r.items.reserve(1+folders*(files+1));
+    const auto root=r.add("/fixture",none,0,0,Directory|Root,unknownModified,0);
+    for (int i=0;i<folders;++i) {
+        auto folder=r.add("Folder"+std::to_string(reverse?folders-1-i:i),root,0,0,Directory,unknownModified,0);
+        for (int j=0;j<files;++j) {
+            auto n=i*files+j;
+            auto name="Archive-"+std::to_string(n)+"-2026-12-15"+(n%13?".bin":".mkv");
+            r.add(name,folder,0,((n*1297LL)%999999)*4096,0,1700000000,((n*7993LL)%999999)*4096);
+        }
+    }
+    r.total.dirs=r.perVolume[0].dirs=folders;
+    r.total.files=r.perVolume[0].files=folders*files;
+    return r;
+}
+
+static int benchmarkFolders() {
+    return qEnvironmentVariableIntValue("DISKLENS_BENCHMARK_LARGE")==1?2000:1000;
+}
+
+void benchmarkSearch() {
+    const auto folders=benchmarkFolders();
+    auto r=synthetic(folders,1000);
+    const size_t matches=(folders*1000+12)/13;
+    std::cout<<folders*1000<<" files, "<<folders<<" folders\n";
+    Progress progress;
+    rankMetadata(r,progress,{});
+    ItemFilter advanced=ItemModel::Files;
+    advanced.advanced.upper={"4",3};
+    advanced.advanced.modified=AdvancedFilters::Since;
+    advanced.advanced.from=QDate(2020,1,1);
+    advanced.advanced.extensions="mkv, mp4";
+    advanced.advanced.hidden=AdvancedFilters::Exclude;
+    const ItemFilter filters[]={ItemModel::All,ItemModel::Files,{ItemModel::Files,{FileType::Video,false}},advanced};
+    for (auto filter:filters) for (int trial=0;trial<3;++trial) {
+        const auto query=filter.advanced.active()?QStringLiteral("archive *-2026-1?-15.mkv"):
+                         filter.category.active()?QString():QStringLiteral(".MKV");
+        QEventLoop loop;
+        QTimer timer;
+        timer.setTimerType(Qt::PreciseTimer);
+        QElapsedTimer clock;
+        qint64 last=0,gap=0;
+        int ticks=0;
+        auto heartbeat=[&]{
+            auto now=clock.elapsed();
+            gap=std::max(gap,now-last);
+            last=now;
+            ++ticks;
+        };
+        QObject::connect(&timer,&QTimer::timeout,heartbeat);
+        timer.start(5);
+        clock.start();
+        ItemRows rows;
+        qint64 duration=0;
+        std::jthread worker([&](std::stop_token token){
+            lowerWorkerPriority();
+            QElapsedTimer watch;
+            watch.start();
+            rows=ItemModel::collect(r,query,filter,-1,token);
+            duration=watch.elapsed();
+            QMetaObject::invokeMethod(&loop,&QEventLoop::quit,Qt::QueuedConnection);
+        });
+        loop.exec();
+        worker.join();
+        assert(rows.roots.size()==matches && rows.apparentRoots.size()==rows.roots.size());
+        assert(std::ranges::is_sorted(rows.apparentRoots,[&](Id a,Id b){return r.largerFirst(a,b,SizeMetric::Apparent);}));
+        assert(ticks>0 || duration<10);
+        heartbeat();
+        struct rusage usage{};
+        assert(!getrusage(RUSAGE_SELF,&usage));
+        const char *label=filter.advanced.active()?"Advanced":filter.category.active()?"Video":
+                          filter.kind==ItemModel::All?"All":"Files";
+        std::cout<<label<<"  "<<rows.roots.size()<<" matches  "
+                 <<duration<<" ms  "<<ticks-1<<" timer ticks  "<<gap<<" ms max gap  "
+                 <<usage.ru_maxrss<<" KiB peak RSS\n";
+    }
+}
+
+// Measure both passes separately from the normal walk and ranking. Release
+// the old index before creating the second report, as for an all-drives scan.
+void benchmarkChanges() {
+    Progress p;
+    const auto folders=benchmarkFolders();
+    const size_t count=folders*1000;
+    auto r=synthetic(folders,1000);
+    rankMetadata(r,p,{});
+    Comparison comparison;
+    QEventLoop loop;
+    QTimer timer;
+    QElapsedTimer elapsed;
+    timer.setTimerType(Qt::PreciseTimer);
+    qint64 last=0,gap=0;
+    auto sample=[&]{
+        gap=std::max(gap,elapsed.elapsed()-last);
+        last=elapsed.elapsed();
+    };
+    QObject::connect(&timer,&QTimer::timeout,sample);
+    timer.start(5);
+    elapsed.start();
+    qint64 capture=0,compare=0;
+    uint64_t reference=0;
+    std::jthread worker([&](std::stop_token token) {
+        lowerWorkerPriority();
+        QElapsedTimer time;
+        time.start();
+        reference=comparison.capture(r,{},p,token);
+        capture=time.elapsed();
+        r={};
+        r=synthetic(folders,1000);
+        unsigned file=0;
+        for (auto &entry:r.items) if (!entry.has(Directory) && !(++file%10)) {
+            entry.bytes+=4096;
+            entry.apparent+=256;
+        }
+        rankMetadata(r,p,token);
+        time.restart();
+        comparison.compare(r,{},p,token);
+        compare=time.elapsed();
+        QMetaObject::invokeMethod(&loop,&QEventLoop::quit,Qt::QueuedConnection);
+    });
+    loop.exec();
+    worker.join();
+    sample();
+    if (comparison.state==Comparison::TooLarge) {
+        std::cout<<"Insufficient comparison budget for "<<count<<" files.\n";
+        return;
+    }
+    assert(comparison.state==Comparison::Ready);
+    for (auto metric:{SizeMetric::Allocated,SizeMetric::Apparent}) {
+        const auto &files=comparison.group(false,true,metric);
+        assert(files.changed==count/10 && files.growing.size()==count/10 && files.shrinking.empty());
+        assert(files.count(Comparison::Unchanged)==count-count/10);
+        assert(comparison.group(false,false,metric).changed==count/1000);
+    }
+    struct rusage usage{};
+    assert(!getrusage(RUSAGE_SELF,&usage));
+    std::cout<<count<<" files, "<<count/10<<" changed, 2 metrics  "<<capture<<" ms capture  "
+             <<compare<<" ms compare  "<<gap<<" ms max timer gap  "<<reference/1024<<" KiB baseline  "
+             <<comparison.memory()/1024<<" KiB retained  "<<usage.ru_maxrss<<" KiB peak RSS\n";
+}
+
+void checkLarge() {
+    auto r=synthetic(100,1000);
+    Progress p;
+    p.setPaused(true);
+    std::binary_semaphore ranking(0);
+    p.onStage=[&](Progress::Stage s){if (s==Progress::Ranking) ranking.release();};
+    std::jthread work([&](std::stop_token stop){rankMetadata(r,p,stop);});
+    ranking.acquire();
+    work.request_stop();
+    work.join();
+    assert(r.totalsOnly() && r.total.files==100000 && r.perVolume[0].hiddenFiles==100000);
+    assert(r.starts.empty() && r.order.empty() && r.names.empty() && r.live.files.empty());
+    assert(!r.canCompare() && r.apparentChildren.empty() && r.apparentLive.files.empty());
+    auto small=synthetic(2,10);
+    Progress paused;
+    paused.setPaused(true);
+    std::stop_source stopped;
+    stopped.request_stop();
+    rankMetadata(small,paused,stopped.get_token());
+    assert(small.stopped && !small.totalsOnly() && small.order.size()==22);
+    assert(ItemModel::collect(small,".bin",ItemModel::Files,-1,stopped.get_token()).roots.empty());
+    const ItemFilter videos{ItemModel::Files,{FileType::Video,false}};
+    assert(ItemModel::collect(small,{},videos,-1,stopped.get_token()).roots.empty());
+    assert(ItemModel::collect(small,{},videos,-1).roots.size()==2);
+
+    auto before=synthetic(100,2),after=synthetic(100,2,true);
+    Progress normal;
+    rankMetadata(before,normal,{});
+    rankMetadata(after,normal,{});
+    Comparison comparison;
+    assert(comparison.capture(before,{},normal,{}));
+    normal.setPaused(true);
+    std::binary_semaphore comparing(0);
+    normal.onStage=[&](Progress::Stage stage){if (stage==Progress::Comparing) comparing.release();};
+    std::jthread cancelled([&](std::stop_token stop){comparison.compare(after,{},normal,stop);});
+    comparing.acquire();
+    cancelled.request_stop();
+    cancelled.join();
+    assert(comparison.state==Comparison::Incomplete && !comparison.memory() && !after.stopped);
+    normal.setPaused(false);
+    TreeModel tree(nullptr);
+    ItemModel model(nullptr);
+    QTreeView drives,items;
+    tree.setReport(&before);
+    model.setReport(&before);
+    drives.setModel(&tree);
+    items.setModel(&model);
+    items.resize(450,180);
+    items.show();
+    QApplication::processEvents();
+    const auto row=model.index(47,0);
+    const auto name=row.data();
+    const auto oldId=row.internalId();
+    items.expand(row);
+    items.setCurrentIndex(row);
+    items.scrollTo(model.index(45,0),QAbstractItemView::PositionAtTop);
+    const auto first=items.indexAt({2,2}).data();
+    assert(first.isValid());
+    Navigation saved;
+    saved.remember(before,&drives,{},&items,{Id(row.internalId())});
+    auto missing=saved;
+    saved.resolve(after,{});
+    tree.setReport(&after);
+    model.setReport(&after,std::move(saved.rows),false);
+    saved.restore(&drives,&items);
+    QApplication::processEvents();
+    assert(items.currentIndex().data()==name && items.isExpanded(items.currentIndex()));
+    assert(items.currentIndex().internalId()!=oldId && items.indexAt({2,2}).data()==first);
+    missing.mount=before.volumes[0];
+    ++after.volumes[0].id;
+    missing.resolve(after,{});
+    assert(missing.volume==-1 && missing.all.selected->id==none && missing.all.top->id==none);
+}

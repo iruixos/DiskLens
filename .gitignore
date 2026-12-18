@@ -1,0 +1,10 @@
+/build/
+/dist/
+__pycache__/
+*.key
+*.pem
+!packaging/updater/public.pem
+passphrase
+*.p12
+*.pfx
+.disklens-update-*/

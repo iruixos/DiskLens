@@ -1,0 +1,306 @@
+"""Discover DiskLens releases on GitHub and verify signed AppImages with OpenSSL."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+import hashlib
+import http.client
+import json
+from pathlib import Path
+import re
+import ssl
+import subprocess
+import tempfile
+import time
+from urllib.parse import quote, unquote, urljoin, urlsplit
+from xml.etree import ElementTree
+
+ROOT = 'https://github.com/iruixos/DiskLens/releases'
+HOSTS = {'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}
+EDITIONS = ('x86_64', 'x86_64-v2', 'x86_64-v3', 'x86_64-v4')
+LIMIT = 65536
+MAX_SIZE = 512 * 1024 * 1024
+NAME = 'updates-v1.json'
+ATOM = '{http://www.w3.org/2005/Atom}'
+ATOM_LIMIT = 1024 * 1024
+MAX_ENTRIES = 5
+PART = r'(0|[1-9][0-9]{0,8})'
+VERSION = re.compile(rf'{PART}\.{PART}\.{PART}(?:-?(alpha|beta|rc)\.?([1-9][0-9]{{0,8}}))?')
+STAGES = ('alpha', 'beta', 'rc', None)
+
+
+class UpdateError(Exception):
+    """Report only a fixed code to the GUI. URLs can contain temporary access tokens."""
+
+
+def require(condition, code='invalid'):
+    if not condition:
+        raise UpdateError(code)
+
+
+def unique(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs))
+    return result
+
+
+def order(version, revision):
+    match = VERSION.fullmatch(version) if isinstance(version, str) else None
+    require(match)
+    require(type(revision) is int and 1 <= revision < 10**9)
+    major, minor, patch, stage, serial = match.groups()
+    return int(major), int(minor), int(patch), STAGES.index(stage), int(serial or 0), revision
+
+
+def channel_for(version):
+    return 'stable' if order(version, 1)[3] == STAGES.index(None) else 'preview'
+
+
+def suffix(revision):
+    return '' if revision == 1 else f'-r{revision}'
+
+
+def valid_tag(tag):
+    return (isinstance(tag, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,127}', tag)
+            and '..' not in tag and not tag.endswith('.'))
+
+
+def asset_url(name, source_tag=None):
+    # Stable builds use GitHub's own Latest selection for each signed filename.
+    # A pre-release candidate uses only a tag discovered from this repository.
+    if source_tag is None:
+        return f'{ROOT}/latest/download/{name}'
+    require(valid_tag(source_tag), 'tag')
+    return f'{ROOT}/download/{quote(source_tag, safe="")}/{name}'
+
+
+@dataclass(frozen=True)
+class Release:
+    version: str
+    revision: int
+    size: int
+    digest: str
+    name: str
+    source_tag: str | None = None
+
+    @property
+    def url(self):
+        return asset_url(self.name, self.source_tag)
+
+    @property
+    def number(self):
+        return order(self.version, self.revision)
+
+
+def verify_signature(raw, signature, key):
+    require(0 < len(raw) <= LIMIT and len(signature) == 64)
+    # Ed25519 is a one-shot operation. OpenSSL needs a seekable input file.
+    with tempfile.TemporaryDirectory(prefix='disklens-signature-') as tmp:
+        message = Path(tmp) / 'manifest'
+        proof = Path(tmp) / 'signature'
+        message.write_bytes(raw)
+        proof.write_bytes(signature)
+        try:
+            result = subprocess.run(['/usr/bin/openssl', 'pkeyutl', '-verify', '-pubin', '-inkey', key,
+                                     '-rawin', '-in', message, '-sigfile', proof],
+                                    capture_output=True, stdin=subprocess.DEVNULL, timeout=8)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise UpdateError('openssl') from exc
+        require(result.returncode == 0, 'signature')
+
+
+def authenticate(raw, signature, key, edition, *, source_tag=None, allow_preview=False):
+    verify_signature(raw, signature, key)
+    try:
+        doc = json.loads(raw.decode('utf-8'), object_pairs_hook=unique)
+    except (ValueError, RecursionError) as exc:
+        raise UpdateError('invalid') from exc
+    require(type(doc) is dict and set(doc) == {
+        'schema', 'app', 'platform', 'channel', 'version', 'tag', 'expires', 'targets'})
+    require(type(doc['schema']) is int and doc['schema'] == 1 and doc['app'] == 'DiskLens'
+            and doc['platform'] == 'linux-appimage')
+    require(type(doc['expires']) is int and doc['expires'] > time.time(), 'expired')
+    version = doc['version']
+    require(doc['channel'] == channel_for(version))
+    require(doc['channel'] == 'stable' or allow_preview, 'channel')
+    # Preserve the original signed schema. The label is never used to build a URL.
+    require(valid_tag(doc['tag']) and (source_tag is None or valid_tag(source_tag)), 'tag')
+    targets = doc['targets']
+    require(type(targets) is list and 0 < len(targets) <= len(EDITIONS))
+    seen = set()
+    chosen = None
+    for item in targets:
+        require(type(item) is dict and set(item) == {'name', 'edition', 'revision', 'size', 'sha256'})
+        build, rev, size, digest = item['edition'], item['revision'], item['size'], item['sha256']
+        order(version, rev)
+        require(build in EDITIONS and build not in seen)
+        seen.add(build)
+        name = f'DiskLens-{version}-{build}{suffix(rev)}.AppImage'
+        require(item['name'] == name and type(size) is int and 20 <= size <= MAX_SIZE)
+        require(isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest))
+        if build == edition:
+            chosen = Release(version, rev, size, digest, name, source_tag)
+    require(chosen, 'edition')
+    return chosen
+
+
+@contextmanager
+def response(url, maximum, *, exact=False, missing='missing'):
+    """HTTPS only, with a bounded set of GitHub asset redirects and no ambient credentials."""
+    for _ in range(5):
+        parsed = urlsplit(url)
+        require(parsed.scheme == 'https' and parsed.netloc in HOSTS and not parsed.fragment, 'redirect')
+        path = parsed.path + ('?' + parsed.query if parsed.query else '')
+        conn = http.client.HTTPSConnection(parsed.hostname, timeout=15, context=ssl.create_default_context())
+        try:
+            conn.request('GET', path, headers={'User-Agent': 'DiskLens-Updater', 'Accept-Encoding': 'identity'})
+            with conn.getresponse() as reply:
+                if reply.status in (301, 302, 303, 307, 308):
+                    location = reply.getheader('Location')
+                    require(location and len(location) <= 8192, 'redirect')
+                    url = urljoin(url, location)
+                    continue
+                if reply.status == 404:
+                    raise UpdateError(missing)
+                if reply.status in (403, 429):
+                    raise UpdateError('limited')
+                require(reply.status == 200, 'offline')
+                require(reply.getheader('Content-Encoding', 'identity') == 'identity')
+                length = reply.getheader('Content-Length')
+                if length is not None:
+                    require(length.isdecimal() and len(length) <= 10 and int(length) <= maximum)
+                    require(not exact or int(length) == maximum, 'corrupt')
+                yield reply
+                return
+        except (OSError, http.client.HTTPException) as exc:
+            raise UpdateError('offline') from exc
+        finally:
+            conn.close()
+    raise UpdateError('redirect')
+
+
+def read_small(url, limit, missing):
+    with response(url, limit, missing=missing) as reply:
+        raw = bytearray()
+        deadline = time.monotonic() + 30
+        while len(raw) <= limit:
+            chunk = reply.read1(limit + 1 - len(raw))
+            if not chunk:
+                break
+            require(time.monotonic() < deadline, 'offline')
+            raw.extend(chunk)
+        require(len(raw) <= limit)
+        return bytes(raw)
+
+
+def metadata(leaf, limit, source_tag=None):
+    missing = 'signature_missing' if leaf == NAME + '.sig' else 'missing'
+    return read_small(asset_url(leaf, source_tag), limit, missing)
+
+
+def atom_tags():
+    """Discover bounded, same-repository release links. Titles and notes are untrusted."""
+    raw = read_small(ROOT + '.atom', ATOM_LIMIT, 'feed')
+    try:
+        xml = raw.decode('utf-8-sig')
+        require(not re.search(r'<!DOCTYPE|<!ENTITY|\x00', xml, re.I), 'feed')
+        feed = ElementTree.fromstring(xml)
+    except (ValueError, ElementTree.ParseError) as exc:
+        raise UpdateError('feed') from exc
+    require(feed.tag == ATOM + 'feed', 'feed')
+    prefix = ROOT + '/tag/'
+    tags = []
+    for entry in feed.iterfind(ATOM + 'entry'):
+        for link in entry.iterfind(ATOM + 'link'):
+            href = link.get('href', '')
+            if link.get('rel', 'alternate') != 'alternate' or not href.startswith(prefix):
+                continue
+            tag = unquote(href[len(prefix):])
+            if valid_tag(tag) and tag not in tags:
+                tags.append(tag)
+                if len(tags) == MAX_ENTRIES:
+                    return tags
+                break
+    return tags
+
+
+def stable_release(key, edition):
+    for attempt in range(2):
+        try:
+            raw = metadata(NAME, LIMIT)
+            signature = metadata(NAME + '.sig', 64)
+            return authenticate(raw, signature, key, edition), raw, signature
+        except UpdateError as exc:
+            if attempt or str(exc) not in ('offline', 'signature'):
+                raise
+            time.sleep(1)
+
+
+def latest(key, edition, *, include_prereleases=False, current=None):
+    if not include_prereleases:
+        return stable_release(key, edition)
+    best = None
+    failure = None
+    try:
+        best = stable_release(key, edition)
+    except UpdateError as exc:
+        if str(exc) not in ('missing', 'edition', 'expired', 'channel'):
+            raise
+        failure = exc
+    try:
+        tags = atom_tags()
+    except UpdateError as exc:
+        if not best and str(failure) == 'missing' and str(exc) == 'feed':
+            raise failure
+        if best and (current is None or best[0].number > current):
+            return best
+        raise UpdateError('feed') from exc
+    # An Atom entry can describe an older release, a pre-release or a bare tag.
+    # Compare only authenticated builds, never feed dates or title text.
+    for tag in tags:
+        try:
+            raw = metadata(NAME, LIMIT, tag)
+            if best and raw == best[1]:
+                continue
+            signature = metadata(NAME + '.sig', 64, tag)
+            item = authenticate(raw, signature, key, edition, source_tag=tag, allow_preview=True)
+        except UpdateError as exc:
+            if str(exc) in ('limited', 'offline'):
+                if not best or (current is not None and best[0].number <= current):
+                    raise
+                break
+            if not best and str(failure) in ('missing', 'channel') and str(exc) != 'missing':
+                # A real preview with bad metadata deserves its own error even
+                # when the project has never published a stable release.
+                failure = exc
+            continue
+        if not best or item.number > best[0].number:
+            best = item, raw, signature
+    if not best:
+        raise failure
+    return best
+
+
+def download(release, output, progress):
+    digest = hashlib.sha256()
+    received = 0
+    deadline = time.monotonic() + 600
+    next_report = 0
+    with response(release.url, release.size, exact=True, missing='asset_missing') as reply:
+        while True:
+            require(time.monotonic() < deadline, 'offline')
+            chunk = reply.read1(min(128 * 1024, release.size - received + 1))
+            if not chunk:
+                break
+            received += len(chunk)
+            require(received <= release.size, 'corrupt')
+            digest.update(chunk)
+            try:
+                output.write(chunk)
+            except OSError as exc:
+                raise UpdateError('storage') from exc
+            now = time.monotonic()
+            if now >= next_report or received == release.size:
+                progress(received, release.size)
+                next_report = now + 0.2
+    require(received == release.size and digest.hexdigest() == release.digest, 'corrupt')

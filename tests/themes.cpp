@@ -1,0 +1,451 @@
+// Use the real Settings modal, synthetic storage and a simulated service. No
+// desktop authentication, scans of host storage or changes to the user's files.
+#include "admin.hpp"
+#include "header.hpp"
+#include "pyramid.hpp"
+#include "disk_stack.hpp"
+#include "scandial.hpp"
+#include "storage_map.hpp"
+#include "wayland_repaints.hpp"
+#include "window.hpp"
+#include <QAccessible>
+#include <QApplication>
+#include <QButtonGroup>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDBusMessage>
+#include <QDBusUnixFileDescriptor>
+#include <QDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListView>
+#include <QMouseEvent>
+#include <QPaintEvent>
+#include <QPainter>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QStyleOptionComboBox>
+#include <QTabBar>
+#include <QTest>
+#include <QTreeWidget>
+#include <cassert>
+#include <cmath>
+#include <semaphore>
+#include <unistd.h>
+
+using namespace lens;
+void fixtureSubvolumes(const char *,const char *);
+
+namespace {
+double luminance(QColor c) {
+    auto linear=[](double x){return x<=.04045?x/12.92:std::pow((x+.055)/1.055,2.4);};
+    return .2126*linear(c.redF())+.7152*linear(c.greenF())+.0722*linear(c.blueF());
+}
+
+double contrast(QColor a,QColor b) {
+    const auto x=luminance(a)+.05,y=luminance(b)+.05;
+    return std::max(x,y)/std::min(x,y);
+}
+
+void checkContrast(Theme id) {
+    const auto &c=theme::palette(id);
+    double minimum=id==Theme::Contrast?7.:4.5;
+    for (auto bg:{c.page,c.panel,c.raised,c.selection})
+        for (auto fg:{c.ink,c.secondary,c.muted,c.link,c.drive,c.folder,c.snapshot,c.good,c.warning,c.error,c.gold})
+            assert(contrast(bg,fg)>=minimum);
+    for (auto bg:{c.page,c.panel,c.raised}) assert(contrast(bg,c.control)>=3);
+    for (auto swatch:c.categories) {
+        assert(contrast(swatch,c.panel)>=minimum);
+        assert(contrast(swatch,c.selection)>=3);
+    }
+    // The strongest end of each map gradient is the hardest to read.
+    for (auto fill:c.mapTiles) {
+        assert(contrast(fill,c.ink)>=minimum && contrast(fill,c.gold)>=3);
+        for (auto role:{c.link,c.folder,c.drive,c.snapshot,c.muted}) {
+            assert(contrast(fill,role)>=3);
+            assert(contrast(fill,theme::mix(role,c.ink,.44))>=minimum);
+        }
+    }
+    for (int stop=0;stop<=20;++stop) {
+        const auto t=stop/20.;
+        for (auto fill:{theme::mix(c.accent,c.middle,t),theme::mix(c.middle,c.end,t),
+                        theme::mix(c.link,c.drive,t),theme::mix(c.drive,c.folder,t)})
+            assert(contrast(fill,c.page)>=minimum);
+    }
+}
+
+void checkRepaints() {
+    // QWidget::grab() forces a new paint and hides the original glitch.
+    // Inspect the pending paint itself, including in the offscreen suite.
+    struct Surface final : QWidget {
+        int paints=0;
+        QRegion region;
+        void paintEvent(QPaintEvent *event) override {
+            ++paints;
+            region=event->region();
+        }
+    } surface;
+    surface.resize(144,96);
+    QWidget child(&surface);
+    child.setGeometry(24,38,73,19);
+    surface.show();
+    QApplication::processEvents();
+    auto flush=[&]{QApplication::sendPostedEvents(&surface,QEvent::UpdateRequest);};
+    auto check=[&](qreal scale,const QRect &expected) {
+        WaylandRepaints filter(scale);
+        surface.installEventFilter(&filter);
+        surface.paints=0;
+        child.update();
+        child.update();
+        flush();
+        assert(surface.paints==1 && surface.region==QRegion(expected));
+        // An already-satisfied request may arrive after a synchronous repaint.
+        QApplication::postEvent(&surface,new QEvent(QEvent::UpdateRequest));
+        flush();
+        const auto settled=surface.paints;
+        flush();
+        flush();
+        assert(surface.paints==settled);
+    };
+    const auto dpr=surface.devicePixelRatioF();
+    check(dpr,child.geometry());
+    check(qFuzzyCompare(dpr,1.1)?1.25:1.1,surface.rect());
+}
+
+void checkMapTiles(int files) {
+    // 128 equal files or 128 pairs. Each produces a 16 x 8 grid of
+    // 64-pixel squares with a clear sampling point between the two labels.
+    Report report;
+    report.volumes={{1,"/","/dev/test","ext4","/"}};
+    report.perVolume.resize(1);
+    report.perVolume[0].visited=true;
+    report.perVolume[0].bytes=report.total.bytes=files*512;
+    const auto root=report.add("/",none,0,0,Root|Directory);
+    for (int i=0;i<files;++i) report.add(std::to_string(i)+".dat",root,0,512,0);
+    Progress progress;
+    rankMetadata(report,progress,{});
+    StorageMap map;
+    auto canvas=map.findChild<QWidget*>("mapCanvas");
+    canvas->setFixedSize(1024,512);
+    map.setReport(&report,{});
+    map.show();
+    for (int i=0;i<int(Theme::Count);++i) {
+        theme::apply(Theme(i));
+        QApplication::processEvents();
+        const auto image=canvas->grab().toImage();
+        auto sample=[&](int x,int y) {
+            const auto scale=image.devicePixelRatio();
+            return image.pixelColor(qRound((64*x+32)*scale),qRound((64*y+32)*scale));
+        };
+        // Catch repeated swatches and near-identical, washed-out tints.
+        auto distinct=[](QColor a,QColor b) {
+            return qAbs(a.red()-b.red())+qAbs(a.green()-b.green())+qAbs(a.blue()-b.blue())>=24;
+        };
+        for (int y=0;y<8;++y) for (int x=0;x<16;++x) {
+            auto fill=sample(x,y);
+            if (x) assert(distinct(fill,sample(x-1,y)));
+            if (y) assert(distinct(fill,sample(x,y-1)));
+        }
+        // A hovered tile replaces the selection highlight. Moving away
+        // must restore the original pixels for files and groups alike.
+        const QPoint point(352,224);
+        QMouseEvent move(QEvent::MouseMove,point,canvas->mapToGlobal(point),
+                         Qt::NoButton,Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(canvas,&move);
+        assert(canvas->grab().toImage()!=image);
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(canvas,&leave);
+        assert(canvas->grab().toImage()==image);
+    }
+    theme::apply();
+}
+
+void edit(Window &w,const std::function<void(QDialog *,QButtonGroup *)> &action) {
+    bool ran=false;
+    QTimer::singleShot(0,&w,[&]{
+        auto dialog=w.findChild<QDialog*>("settingsDialog");
+        assert(dialog && QApplication::activeModalWidget()==dialog);
+        auto group=dialog->findChild<QButtonGroup*>("themePicker");
+        assert(group && group->exclusive() && group->buttons().size()==int(Theme::Count));
+        assert(group->checkedId()==int(theme::current()));
+        action(dialog,group);
+        ran=true;
+    });
+    w.findChild<QPushButton*>("settings")->click();
+    assert(ran && !QApplication::activeModalWidget());
+    QApplication::processEvents();
+}
+
+void choose(Window &w,Theme id) {
+    edit(w,[&](QDialog *dialog,QButtonGroup *group){
+        group->button(int(id))->click();
+        assert(theme::current()==id);
+        dialog->findChild<QPushButton*>("saveSettings")->click();
+    });
+    assert(theme::current()==id && w.palette().color(QPalette::Window)==colors.page);
+    // Reopen to verify the saved choice and clear the transient notice.
+    edit(w,[&](QDialog *dialog,QButtonGroup *group){
+        assert(group->checkedId()==int(id));
+        dialog->reject();
+    });
+}
+
+void checkTheme(Window &w,QButtonGroup *group,Theme id) {
+    QApplication::processEvents();
+    auto button=group->button(int(id));
+    const auto &c=theme::palette(id);
+    assert(theme::current()==id && button->isChecked() && button->isVisible());
+    assert(w.palette().color(QPalette::Window)==c.page);
+    assert(w.findChild<QLabel*>("safe")->palette().color(QPalette::WindowText)==c.good);
+    assert(w.findChild<QLabel*>("subtle")->palette().color(QPalette::WindowText)==c.muted);
+    assert(!qApp->styleSheet().contains('@'));
+    auto info=QAccessible::queryAccessibleInterface(button);
+    assert(info && info->role()==QAccessible::RadioButton && info->state().checked);
+    assert(info->text(QAccessible::Name)==c.name && info->text(QAccessible::Description).contains("arrow"));
+    auto header=w.findChild<QWidget*>("brandHeader");
+    assert(header->accessibleName().contains("Admin selected"));
+    auto image=header->grab().toImage();
+    assert(image.pixelColor(1,image.height()-2)==c.gold);
+    assert(w.findChild<QPushButton*>("admin")->isChecked());
+    assert(w.findChild<QLabel*>("status")->text().contains("Authentication required at start"));
+}
+
+void checkDial(Theme id) {
+    ScanDial dial;
+    dial.resize(220,220);
+    dial.show();
+    dial.beginScan(QApplication::windowIcon(),false,true);
+    assert(dial.accessibleDescription().startsWith("Static"));
+    const auto still=dial.grab().toImage();
+    QTest::qWait(50);
+    assert(still==dial.grab().toImage());
+    dial.beginScan(QApplication::windowIcon(),false,false);
+    if (id==Theme::Dark || id==Theme::Light) {
+        QTest::qWait(70);
+        assert(still!=dial.grab().toImage());
+    }
+    dial.setRunning(false);
+    // Render from an explicit time to exercise all themes, the complete
+    // turn, and the administrator palette without depending on frame rate.
+    auto frame=[](auto paint,double seconds,bool admin=false) {
+        QImage image(220,220,QImage::Format_ARGB32_Premultiplied);
+        image.fill(colors.page);
+        QPainter p(&image);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.translate(110,110);
+        paint(p,seconds,admin);
+        p.end();
+        return image;
+    };
+    for (auto choice:{Indicator::Pyramid,Indicator::DiskStack}) {
+        const auto paint=choice==Indicator::Pyramid?paintPyramid:paintDiskStack;
+        const auto loop=choice==Indicator::Pyramid?15.:12.;
+        const auto first=frame(paint,0);
+        assert(first==frame(paint,loop) && first!=frame(paint,0,true));
+        for (double portion:{.2,.5,.8}) assert(first!=frame(paint,portion*loop));
+        dial.setIndicator(choice);
+        dial.beginScan(QApplication::windowIcon(),false,true);
+        auto reduced=dial.grab().toImage();
+        assert(reduced!=still);
+        dial.beginScan(QApplication::windowIcon(),true,true);
+        assert(reduced!=dial.grab().toImage());
+    }
+}
+}
+
+void testThemes(const Inventory &drives,void (*preview)(QWidget &)) {
+    assert(theme::current()==Theme::Dark);
+    checkRepaints();
+    checkMapTiles(128);
+    checkMapTiles(256);
+    std::atomic<int> calls=0;
+    std::binary_semaphore resume(0);
+    int locks=0;
+    auto bus=[&](const QDBusMessage &m){
+        assert(!m.isInteractiveAuthorizationAllowed());
+        if (m.member()=="ListActivatableNames")
+            return QDBusPendingCall::fromCompletedCall(m.createReply(QVariantList{QStringList{admin::service}}));
+        assert(m.member()=="Inhibit");
+        ++locks;
+        QDBusUnixFileDescriptor dummy(STDOUT_FILENO);
+        return QDBusPendingCall::fromCompletedCall(m.createReply(QVariantList{QVariant::fromValue(dummy)}));
+    };
+    fixtureSubvolumes("Storage/Historical","Storage/Projects");
+    auto setup=HelperSetup::local();
+    setup.inspect=[] {return HelperSetup::Status{HelperSetup::Current,version};};
+    Window w(nullptr,[&]{
+        ++calls;
+        assert(resume.try_acquire_for(std::chrono::seconds(8)));
+        return drives;
+    },{},bus,setup);
+    w.resize(840,680);
+    w.show();
+    auto button=[&](const char *name){return w.findChild<QPushButton*>(name);};
+    auto adminButton=button("admin");
+    assert(QTest::qWaitFor([&]{return adminButton->isVisible();}));
+    adminButton->click();
+    const auto retainedIcon=button("target")->icon();
+    const auto original=retainedIcon.pixmap(30,30).toImage();
+    edit(w,[&](QDialog *d,QButtonGroup *group){
+        auto first=group->checkedButton();
+        first->setFocus(Qt::TabFocusReason);
+        for (int i=0;i<int(Theme::Count);++i) {
+            if (i) QTest::keyClick(group->button(i-1),Qt::Key_Right);
+            checkContrast(Theme(i));
+            checkTheme(w,group,Theme(i));
+            assert(group->checkedButton()->hasFocus());
+            for (auto area:d->findChildren<QScrollArea*>()) if (area->isVisible()) {
+                assert(!area->horizontalScrollBar()->maximum());
+                assert(!area->verticalScrollBar()->maximum());
+            }
+            assert((retainedIcon.pixmap(30,30).toImage()==original)==(i==0));
+        }
+        QTest::keyClick(group->checkedButton(),Qt::Key_Left);
+        assert(theme::current()==Theme::Contrast);
+        QTest::keyClick(group->checkedButton(),Qt::Key_Home);
+        assert(theme::current()==Theme::Dark);
+        QTest::keyClick(group->checkedButton(),Qt::Key_End);
+        assert(theme::current()==Theme::Light);
+        QTest::keyClick(group->checkedButton(),Qt::Key_Tab);
+        auto style=d->findChild<QComboBox*>("progressStyle");
+        auto preview=d->findChild<QWidget*>("indicatorPreview");
+        assert(style->hasFocus() && style->currentText()=="Circular" && preview->isVisible());
+        style->setCurrentIndex(int(Indicator::Pyramid));
+        assert(preview->accessibleName()=="Pyramid (experimental) preview");
+        style->setCurrentIndex(int(Indicator::DiskStack));
+        assert(preview->accessibleName()=="Disk Stack (experimental) preview");
+        auto pose=preview->grab().toImage();
+        QTest::qWait(90);
+        assert(pose!=preview->grab().toImage());
+        d->findChild<QCheckBox*>("reducedMotion")->click();
+        pose=preview->grab().toImage();
+        QTest::qWait(80);
+        assert(pose==preview->grab().toImage());
+        group->button(int(Theme::Solar))->click();
+        assert(pose!=preview->grab().toImage());
+        style->setCurrentIndex(int(Indicator::Classic));
+        assert(!preview->isVisible());
+        QTest::keyClick(d,Qt::Key_Escape);
+    });
+    assert(theme::current()==Theme::Dark && retainedIcon.pixmap(30,30).toImage()==original);
+    choose(w,Theme::Contrast);
+    edit(w,[&](QDialog *d,QButtonGroup *group){
+        d->resize(670,395);
+        auto style=d->findChild<QComboBox*>("progressStyle");
+        style->setCurrentIndex(int(Indicator::DiskStack));
+        QApplication::processEvents();
+        QStyleOptionComboBox option;
+        option.initFrom(style);
+        const auto field=style->style()->subControlRect(QStyle::CC_ComboBox,&option,QStyle::SC_ComboBoxEditField,style);
+        for (int i=0;i<style->count();++i)
+            assert(style->fontMetrics().horizontalAdvance(style->itemText(i))<=field.width());
+        for (auto area:d->findChildren<QScrollArea*>()) if (area->isVisible())
+            assert(!area->horizontalScrollBar()->maximum());
+        d->findChild<QPushButton*>("restoreDefaults")->click();
+        checkTheme(w,group,Theme::Dark);
+        for (auto area:d->findChildren<QScrollArea*>()) if (area->isVisible()) {
+            assert(!area->horizontalScrollBar()->maximum());
+            assert(area->verticalScrollBar()->maximum()>0);
+        }
+        d->findChild<QPushButton*>("cancelSettings")->click();
+    });
+    assert(theme::current()==Theme::Contrast);
+    edit(w,[&](QDialog *d,QButtonGroup *group){
+        group->button(int(Theme::Solar))->click();
+        d->close();
+    });
+    assert(!calls && !locks && theme::current()==Theme::Contrast && w.size()==QSize(840,680));
+    preview(w);
+    adminButton->click();
+    // A real scan of the fixture is the only action allowed to touch the
+    // provider or the lock API. Exercise live changes with populated views.
+    w.resize(1260,820);
+    edit(w,[&](QDialog *d,QButtonGroup *group){
+        group->button(int(Theme::Ultraviolet))->click();
+        d->findChild<QComboBox*>("progressStyle")->setCurrentIndex(1);
+        d->findChild<QPushButton*>("saveSettings")->click();
+    });
+    assert(!calls && !locks);
+    button("scan")->click();
+    auto dial=w.findChild<QWidget*>("scanDial");
+    assert(QTest::qWaitFor([&]{return calls==1 && dial->isVisible();}));
+    assert(button("settings")->menu());
+    QTest::qWait(120);
+    QLabel *power=nullptr;
+    for (auto label:w.findChildren<QLabel*>("subtle"))
+        if (label->text().contains("locks held")) power=label;
+    assert(power && power->palette().color(QPalette::WindowText)==colors.good);
+    preview(w);
+    resume.release();
+    assert(QTest::qWaitFor([&]{return button("details")->isEnabled();}));
+    assert(calls==1 && locks==2);
+    auto tabs=w.findChild<QTabBar*>("tabs");
+    auto types=w.findChild<QTreeWidget*>("typeTable");
+    auto mounts=w.findChild<QTreeWidget*>("driveMounts");
+    auto search=w.findChild<QLineEdit*>("search");
+    auto tree=w.findChild<QTreeView*>("tree");
+    auto map=w.findChild<QListView*>("mapList");
+    const auto summary=w.findChild<QWidget*>("summary")->accessibleName();
+    auto card=w.findChild<QAbstractButton*>("driveCard0");
+    card->click();
+    assert(card->isChecked() && mounts->topLevelItemCount());
+    auto row=mounts->topLevelItem(0);
+    mounts->setCurrentItem(row);
+    choose(w,Theme::Terminal);
+    assert(card->isChecked() && row==mounts->currentItem() && row->foreground(0).color()==colors.drive);
+    card->click();
+    preview(w);
+    tabs->setCurrentIndex(1);
+    auto root=tree->model()->index(0,0);
+    tree->expand(root);
+    tree->setCurrentIndex(root);
+    choose(w,Theme::Light);
+    assert(tree->isExpanded(root) && tree->currentIndex()==root && tabs->currentIndex()==1);
+    preview(w);
+    tabs->setCurrentIndex(2);
+    search->setText("Aurora");
+    auto items=w.findChild<QTreeView*>("items");
+    assert(QTest::qWaitFor([&]{return items->model()->rowCount()==1;}));
+    const QPersistentModelIndex match=items->model()->index(0,0);
+    items->setCurrentIndex(match);
+    choose(w,Theme::Dark);
+    assert(search->text()=="Aurora" && match.isValid() && items->currentIndex()==match);
+    tabs->setCurrentIndex(3);
+    assert(map->model()->rowCount()>1);
+    map->setCurrentIndex(map->model()->index(1,0));
+    const QPersistentModelIndex selected=map->currentIndex();
+    choose(w,Theme::Solar);
+    assert(selected.isValid() && map->currentIndex()==selected && tabs->currentIndex()==3);
+    assert(w.findChild<QLabel*>("mapBreadcrumbs")->text().contains(colors.link.name()));
+    preview(w);
+    tabs->setCurrentIndex(4);
+    assert(types->topLevelItemCount()>2);
+    auto first=types->topLevelItem(0);
+    auto second=types->topLevelItem(1);
+    types->setCurrentItem(second);
+    const auto video=unsigned(FileType::Video);
+    assert(first->text(0)=="Video" && first->data(3,Qt::UserRole+1).value<QColor>()==colors.categories[video]);
+    edit(w,[&](QDialog *d,QButtonGroup *group){
+        group->button(int(Theme::Glacier))->click();
+        assert(first->data(3,Qt::UserRole+1).value<QColor>()==colors.categories[video]);
+        assert(types->currentItem()==second);
+        d->reject();
+    });
+    assert(theme::current()==Theme::Solar && first->data(3,Qt::UserRole+1).value<QColor>()==colors.categories[video]);
+    choose(w,Theme::Glacier);
+    assert(types->currentItem()==second && tabs->currentIndex()==4);
+    preview(w);
+    tabs->setCurrentIndex(5);
+    assert(button("compareAgain")->isVisible());
+    for (int i=0;i<int(Theme::Count);++i) {
+        choose(w,Theme(i));
+        checkDial(Theme(i));
+        assert(w.findChild<QWidget*>("summary")->accessibleName()==summary);
+        assert(button("compareAgain")->isEnabled() && tabs->currentIndex()==5);
+    }
+    assert(calls==1 && locks==2 && !adminButton->isChecked());
+    w.close();
+    theme::apply();
+}

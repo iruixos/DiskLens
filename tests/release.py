@@ -1,0 +1,150 @@
+"""Verify a complete, trusted local release without repackaging or installing it."""
+from hashlib import file_digest, sha256
+import os
+import re
+import struct
+import subprocess
+import sys
+import tarfile
+import zipfile
+
+import appimage
+import component_sources
+import run
+
+ROOT = run.BUILD.parent
+sys.path.insert(0, str(ROOT))
+from package import COMMON, admin_names, build_version, source_files, verify_admin_package
+from releases import EDITIONS, suffix
+
+
+def verify_guides(root, version, revision):
+    """Prevent stale upload instructions from shipping with a new release."""
+    changelog = (root / "CHANGELOG.md").read_text()
+    if changelog.splitlines().count(f"## {version}") != 1:
+        raise ValueError(f"Expected one changelog entry for {version}")
+    tag = f"release-{version}{suffix(revision)}"
+    image = f"DiskLens-{version}-x86_64{suffix(revision)}.AppImage"
+    sources = (f"DiskLens-{version}-source.zip", f"DiskLens-{version}-third-party-sources.tar")
+    for name in ("README.md", "UPDATES.md", "THIRD_PARTY.md"):
+        text = (root / name).read_text()
+        required = [tag, image]
+        if name != "README.md":
+            required.extend(sources)
+        if name != "THIRD_PARTY.md":
+            required.append(f"dist/{version}/")
+        for item in required:
+            if item not in text:
+                raise ValueError(f"Missing {item} in {name}")
+        for folder in re.findall(r"\bdist/([0-9][\w.+-]*)", text):
+            if folder != version:
+                raise ValueError(f"Stale release folder dist/{folder} in {name}")
+
+
+def inventory(dist, version, revision):
+    """A complete upload directory has exactly one edition and zero or two signing files."""
+    if dist.is_symlink() or not dist.is_dir():
+        raise ValueError(f"Expected a release directory at {dist}")
+    stem = f"DiskLens-{version}"
+    binary = dist / f"{stem}-linux-x86_64"
+    native = dist / f"{binary.name}.tar.gz"
+    source = dist / f"{stem}-source.zip"
+    helpers = [dist / name for name in admin_names(version).values()]
+    entries = set(dist.iterdir())
+    for file in entries:
+        if file.is_symlink() or not file.is_file():
+            raise ValueError(f"Expected a regular file at {file}")
+    images = entries & {dist / f"{stem}-{edition}{suffix(revision)}.AppImage" for edition in EDITIONS}
+    if len(images) != 1:
+        raise ValueError(f"Expected one AppImage for {version} revision {revision} in {dist}")
+    image, = images
+    metadata = (dist / "updates-v1.json", dist / "updates-v1.json.sig")
+    if not entries.intersection(metadata):
+        metadata = ()
+    components = dist / f"{stem}-third-party-sources.tar"
+    # The first portable build is checked before assembling the source
+    # archive. A signed upload folder must always include it.
+    if not metadata and components not in entries:
+        components = None
+    expected = {binary, native, source, *helpers, image, *metadata, dist / "SHA256SUMS"}
+    if components:
+        expected.add(components)
+    expected.update(dist / (p.name + ".sha256") for p in (*helpers, image))
+    if entries != expected:
+        missing = sorted(p.name for p in expected - entries)
+        extra = sorted(p.name for p in entries - expected)
+        raise ValueError(f"Unexpected release contents in {dist}. Missing {missing}, extra {extra}")
+    return binary, native, source, helpers, image, components, metadata
+
+
+def verify():
+    version, revision = build_version()
+    verify_guides(ROOT, version, revision)
+    assert subprocess.check_output([run.BUILD / "disklens", "--version"], text=True).split()[1] == version
+    dist = ROOT / "dist" / version
+    stem = f"DiskLens-{version}"
+    try:
+        binary, native, source, helpers, image, components, metadata = inventory(dist, version, revision)
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
+
+    # Check the original manifest and sidecars before executing the image.
+    lines = []
+    extras = [components] if components else []
+    for file in (binary, native, source, *helpers, image, *extras, *metadata):
+        if file in (binary, image):
+            assert os.access(file, os.X_OK), f"Missing execute permission on {file}"
+        with file.open("rb") as stream:
+            line = f"{file_digest(stream, 'sha256').hexdigest()}  {file.name}"
+        lines.append(line)
+        if file in (*helpers, image):
+            assert (dist / (file.name + ".sha256")).read_text().splitlines() == [line], file
+    assert sorted((dist / "SHA256SUMS").read_text().splitlines()) == sorted(lines), "SHA256SUMS mismatch"
+    if metadata:
+        subprocess.run([sys.executable, "-B", ROOT / "sign_updates.py", "verify", "--out", dist, image], check=True)
+    build = run.BUILD
+    if binary.read_bytes() != (build / "disklens").read_bytes():
+        # Portable builds use a single Debian userspace for every executable.
+        build = run.BUILD / "portable" / version
+        assert image.name == f"{stem}-x86_64{suffix(revision)}.AppImage"
+        assert binary.read_bytes() == (build / "disklens").read_bytes(), binary
+        assert (build / "source.sha256").read_text().strip() == sha256(source.read_bytes()).hexdigest()
+    for helper in helpers:
+        assert helper.read_bytes() == (run.BUILD / helper.name).read_bytes(), helper
+        verify_admin_package(ROOT, helper, version, build / "disklens-scan")
+
+    assert (ROOT / "LICENSE").read_bytes() == (ROOT / "assets/LICENSE-iruixos.txt").read_bytes()
+    # Compare archives directly so no extracted file can change the working tree.
+    with tarfile.open(native, "r:gz") as archive:
+        members = {f"{binary.name}/{name}": ROOT / name for name in COMMON}
+        members[f"{binary.name}/disklens"] = binary
+        assert sorted(archive.getnames()) == sorted(members), native
+        # The native archive shares the guides with the source ZIP, but
+        # cannot resolve links into the source-only packaging directories.
+        for guide in (path for path in COMMON if path.endswith(".md")):
+            for ref in re.findall(r"\]\(([^)\s]+)\)", (ROOT / guide).read_text()):
+                if not ref.startswith(("#", "https://")):
+                    assert ref.split("#")[0] in COMMON, f"{guide} links to a missing file in the native archive: {ref}"
+        for entry in archive:
+            assert entry.isfile() and entry.uid == entry.gid == 0, entry.name
+            assert entry.mode == (0o755 if members[entry.name] == binary else 0o644), entry.name
+            assert archive.extractfile(entry).read() == members[entry.name].read_bytes(), entry.name
+    with zipfile.ZipFile(source) as archive:
+        files = {f"{stem}/{path}": ROOT / path for path in source_files(ROOT)}
+        assert sorted(archive.namelist()) == sorted(files), source
+        for name, path in files.items():
+            assert archive.read(name) == path.read_bytes(), name
+            entry = archive.getinfo(name)
+            header, size, flags, timestamp = struct.unpack("<HHBI", entry.extra)
+            assert (header, size, flags) == (0x5455, 5, 1) and timestamp > 0, name
+    print(f"{stem} checksums, {len(helpers)} helpers, {len(members)} native and {len(files)} source files verified.", flush=True)
+    packages = appimage.verify(image, with_admin=True, build=build)
+    if components:
+        count = component_sources.verify(components, packages)
+        print(f"Verified {count} third-party source files against the AppImage inventory.")
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Run the release checks with Python assertions enabled.")
+    verify()

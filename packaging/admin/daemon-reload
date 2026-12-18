@@ -1,0 +1,7 @@
+#!/bin/sh
+# The system bus provider handles the activation and policy files via triggers.
+# Refresh unit definitions without enabling or starting the on-demand scanner.
+set -e
+if [ -d /run/systemd/system ]; then
+    /usr/bin/systemctl daemon-reload
+fi

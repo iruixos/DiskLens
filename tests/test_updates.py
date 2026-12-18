@@ -1,0 +1,592 @@
+"""AppImage update protocol, package identity and safe replacement tests."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, ExitStack
+from dataclasses import replace
+import fcntl
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import MagicMock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'packaging/updater'))
+import installation
+import releases
+import supervisor
+from releases import UpdateError
+sys.path.pop(0)
+sys.path.insert(0, str(ROOT))
+import sign_updates
+sys.path.pop(0)
+
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.folder = Path(directory.name)
+        self.key = self.folder / 'public.pem'
+        self.private = self.folder / 'private.pem'
+        subprocess.run(['openssl', 'genpkey', '-algorithm', 'ED25519', '-out', self.private], check=True)
+        subprocess.run(['openssl', 'pkey', '-in', self.private, '-pubout', '-out', self.key], check=True)
+        self.edition = 'x86_64'
+        self.info = dict(version='1.2.3', revision=1, edition=self.edition, channel='stable',
+                         app='DiskLens', key_sha256='0'*64)
+        self.data = b'image' + installation.identity(dict(self.info, version='2.0.10'))
+        self.target = dict(edition=self.edition, name='DiskLens-2.0.10-x86_64.AppImage',
+                           revision=1, size=len(self.data), sha256=hashlib.sha256(self.data).hexdigest())
+        self.doc = dict(schema=1, app='DiskLens', platform='linux-appimage', version='2.0.10',
+                        channel='stable', tag='release-2.0.10', expires=int(time.time()) + 300, targets=[self.target])
+
+    def sign(self, raw):
+        file = self.folder / 'manifest'
+        file.write_bytes(raw)
+        return subprocess.check_output(['openssl', 'pkeyutl', '-sign', '-rawin', '-inkey', self.private, '-in', file])
+
+    def release(self):
+        raw = json.dumps(self.doc).encode()
+        signature = self.sign(raw)
+        return releases.authenticate(raw, signature, self.key, self.edition), raw, signature
+
+    def test_numerical_version_and_latest_download(self):
+        item, _, _ = self.release()
+        self.assertGreater(item.number, releases.order('2.0.9', 25))
+        self.assertLess(item.number, releases.order('2.0.10', 2))
+        self.assertEqual(item.url, 'https://github.com/iruixos/DiskLens/releases/latest/download/'
+                                   'DiskLens-2.0.10-x86_64.AppImage')
+
+    def test_no_tag_prefix_dependency_or_signed_url_override(self):
+        for tag in ('v2.0.10', 'release-2.0.10', 'production', 'build.99', 'brand-xyz'):
+            with self.subTest(tag=tag), patch.dict(self.doc, tag=tag):
+                self.assertEqual(self.release()[0].url, releases.ROOT + '/latest/download/' + self.target['name'])
+        for tag in ('../a', 'foo//bar', 'release-2.0.10/..', '', 'bad?token', '..', '\n', 42, []):
+            with self.subTest(tag=tag), patch.dict(self.doc, tag=tag), self.assertRaisesRegex(UpdateError, '^tag$'):
+                self.release()
+        second = dict(self.target, edition='x86_64-v3', name='DiskLens-2.0.10-x86_64-v3-r2.AppImage', revision=2)
+        with patch.dict(self.doc, targets=[self.target, second], tag='release-2.0.10-r2'):
+            self.assertTrue(self.release()[0].url.endswith('/latest/download/' + self.target['name']))
+
+    def test_prerelease_order_and_channel(self):
+        versions = ['1.0.0', '1.0.1alpha2', '1.0.1-alpha.10', '1.0.1beta1', '1.0.1-rc.2', '1.0.1', '1.0.10']
+        numbers = [releases.order(v, 1) for v in versions]
+        self.assertEqual(numbers, sorted(set(numbers)))
+        self.assertEqual(releases.channel_for(versions[1]), 'preview')
+        self.assertEqual(releases.channel_for(versions[-1]), 'stable')
+        for bad in ('1.0.0-preview', '1.0.0-rc.0', '1.0.0.rc.2', '1.0.0alpha', '1.0.1-rc.01', '1.0.0-rc.1/'):
+            with self.subTest(bad=bad), self.assertRaises(UpdateError):
+                releases.order(bad, 1)
+
+    def atom(self, *hrefs):
+        entries = ''.join(f'<entry><title>Fake 9.9.9</title><link rel="alternate" href="{href}"/></entry>'
+                          for href in hrefs)
+        return f'<feed xmlns="http://www.w3.org/2005/Atom">{entries}</feed>'.encode()
+
+    def test_atom_accepts_only_unique_same_repo_links(self):
+        prefix = releases.ROOT + '/tag/'
+        raw = self.atom('http://github.com/iruixos/DiskLens/releases/tag/wrong',
+                        'https://github.com/other/repo/releases/tag/test', 'https://elsewhere.invalid/',
+                        prefix + '../file', prefix + '%2E%2E%2Fbad', prefix + 'tag?bad', prefix + 'bad#fragment',
+                        prefix + 'valid', prefix + 'valid', prefix + 'early%2B1',
+                        *(prefix + str(i) for i in range(10)))
+        with patch('releases.read_small', return_value=raw) as request:
+            tags = releases.atom_tags()
+            self.assertEqual(tags, ['valid', 'early+1', '0', '1', '2'])
+            request.assert_called_once_with('https://github.com/iruixos/DiskLens/releases.atom',
+                                            releases.ATOM_LIMIT, 'feed')
+        self.assertIn('/download/early%2B1/', releases.asset_url('file', 'early+1'))
+        with self.assertRaises(UpdateError):
+            releases.asset_url('file', 'evil/../../bad')
+
+    def test_atom_rejects_bad_xml_and_ignores_html_links(self):
+        for raw in (b'<not-a-feed/>', b'\xff', b'<feed>', b'<!DOCTYPE feed>' + self.atom(),
+                    b'<!ENTITY x "a">' + self.atom(), self.atom().decode().encode('utf-16')):
+            with patch('releases.read_small', return_value=raw), self.assertRaisesRegex(UpdateError, 'feed'):
+                releases.atom_tags()
+        html = self.atom().replace(b'</feed>', b'<entry><content><link href="' +
+                                   (releases.ROOT + '/tag/bad').encode() + b'"/></content></entry></feed>')
+        with patch('releases.read_small', return_value=html):
+            self.assertEqual(releases.atom_tags(), [])
+        with patch('releases.response', return_value=io.BytesIO(b'X' * (releases.ATOM_LIMIT + 1))), \
+             self.assertRaises(UpdateError):
+            releases.atom_tags()
+
+    def pair(self, version):
+        target = dict(self.target, name=self.target['name'].replace('2.0.10', version))
+        doc = dict(self.doc, version=version, channel=releases.channel_for(version), targets=[target])
+        raw = json.dumps(doc).encode()
+        return raw, self.sign(raw)
+
+    def test_stable_only_does_not_request_atom_or_offer_preview(self):
+        pair = self.pair('2.0.11-rc.1')
+        with patch('releases.atom_tags') as feed, patch('releases.metadata', side_effect=pair):
+            with self.assertRaisesRegex(UpdateError, 'channel'):
+                releases.latest(self.key, self.edition)
+            feed.assert_not_called()
+        with patch('releases.atom_tags') as feed, patch('releases.metadata', side_effect=self.pair('2.0.10')):
+            self.assertIsNone(releases.latest(self.key, self.edition)[0].source_tag)
+            feed.assert_not_called()
+
+    def test_atom_selects_highest_verified_version_not_feed_order(self):
+        stable = self.pair('2.0.10')
+        early, newest = self.pair('2.0.11-beta.9'), self.pair('2.0.11-rc.1')
+        altered = self.pair('9.9.9')[0]
+        files = [*stable, *early, altered, b'x' * 64, *newest, *self.pair('2.0.10-rc.1'), UpdateError('missing')]
+        tags = ['beta', 'tampered', 'unrelated-label', 'old', 'empty']
+        with patch('releases.atom_tags', return_value=tags), patch('releases.metadata', side_effect=files):
+            item, raw, sig = releases.latest(self.key, self.edition, include_prereleases=True)
+        self.assertEqual((raw, sig), newest)
+        self.assertEqual(item.version, '2.0.11-rc.1')
+        self.assertEqual(item.url, releases.ROOT + '/download/unrelated-label/DiskLens-2.0.11-rc.1-'
+                                   'x86_64.AppImage')
+
+    def test_atom_optional_on_failure_and_never_replaces_stable_with_older_build(self):
+        stable, older = self.pair('2.0.10'), self.pair('2.0.10-rc.2')
+        with patch('releases.atom_tags', side_effect=UpdateError('feed')), \
+             patch('releases.metadata', side_effect=stable):
+            item, _, _ = releases.latest(self.key, self.edition, include_prereleases=True,
+                                        current=releases.order('2.0.9', 1))
+            self.assertIsNone(item.source_tag)
+        with patch('releases.atom_tags', side_effect=UpdateError('feed')), \
+             patch('releases.metadata', side_effect=stable), self.assertRaisesRegex(UpdateError, 'feed'):
+            releases.latest(self.key, self.edition, include_prereleases=True, current=item.number)
+        with patch('releases.atom_tags', return_value=['old']), \
+             patch('releases.metadata', side_effect=[*stable, *older]):
+            result = releases.latest(self.key, self.edition, include_prereleases=True)
+            self.assertEqual(result[0], item)
+
+    def test_numeric_prerelease_and_missing_stable(self):
+        candidate = self.pair('2.0.11')
+        with patch('releases.atom_tags', return_value=['candidate']), \
+             patch('releases.metadata', side_effect=[UpdateError('missing'), *candidate]):
+            item, _, _ = releases.latest(self.key, self.edition, include_prereleases=True)
+            self.assertEqual(item.source_tag, 'candidate')
+            self.assertEqual(item.version, '2.0.11')
+
+    def test_publisher_checks_atom_using_discovered_tag(self):
+        item, raw, proof = self.release()
+        with patch('sign_updates.atom_tags', return_value=['missing', 'real-name']), \
+             patch('sign_updates.metadata', side_effect=[UpdateError('missing'), raw, proof]), \
+             patch('sign_updates.download') as fetch, patch('builtins.print'):
+            sign_updates.verify_github(raw, proof, [item], prerelease=True)
+            self.assertIn('/download/real-name/', fetch.call_args.args[0].url)
+        with patch('sign_updates.atom_tags', return_value=['mismatch']), \
+             patch('sign_updates.metadata', side_effect=[raw, b'bad']), \
+             patch('sign_updates.download') as fetch, self.assertRaisesRegex(UpdateError, 'signature'):
+            sign_updates.verify_github(raw, proof, [item], prerelease=True)
+        fetch.assert_not_called()
+
+    def test_signature_required_before_parsing(self):
+        _, raw, signature = self.release()
+        for data, sig in ((raw + b' ', signature), (b'{', signature), (raw, signature[:-1])):
+            with self.assertRaises(UpdateError):
+                releases.authenticate(data, sig, self.key, self.edition)
+        with self.assertRaisesRegex(UpdateError, 'edition'):
+            releases.authenticate(raw, signature, self.key, 'x86_64-v3')
+
+    def test_signed_bad_metadata(self):
+        for field, value in [('schema', True), ('app', 'LinkWatch'), ('platform', 'flatpak'),
+                             ('tag', '../release-2.0.10'), ('version', '2.0.10alpha2'),
+                             ('channel', 'preview'), ('expires', 1), ('targets', [self.target]*2)]:
+            with self.subTest(field=field), patch.dict(self.doc, {field: value}), self.assertRaises(UpdateError):
+                self.release()
+        for field, value in [('name', '../update'), ('name', 'https://example.org'), ('size', True),
+                             ('sha256', 'a'*63), ('size', releases.MAX_SIZE+1), ('revision', 0)]:
+            with self.subTest(field=field), patch.dict(self.target, {field: value}), self.assertRaises(UpdateError):
+                self.release()
+        duplicate = json.dumps(self.doc).replace('{', '{"schema": 1, ', 1).encode()
+        with self.assertRaises(UpdateError):
+            releases.authenticate(duplicate, self.sign(duplicate), self.key, self.edition)
+
+    def test_no_untrusted_redirects(self):
+        with patch('http.client.HTTPSConnection') as connection:
+            reply = connection.return_value.getresponse.return_value.__enter__.return_value
+            reply.status = 302
+            for target in ['http://github.com/x', 'https://github.com.evil.invalid', 'file:///tmp/x',
+                           'https://token@github.com/', '//example.org', '/loop']:
+                connection.reset_mock()
+                reply.getheader.return_value = target
+                with self.subTest(target=target), self.assertRaises(UpdateError):
+                    releases.metadata(releases.NAME, releases.LIMIT)
+                self.assertLessEqual(connection.call_count, 5)
+                self.assertTrue(all(call.args[0] == 'github.com' for call in connection.call_args_list))
+
+    def test_network_failures_and_limits(self):
+        with patch('http.client.HTTPSConnection') as connection:
+            reply = connection.return_value.getresponse.return_value.__enter__.return_value
+            for status, error in ((404, 'missing'), (429, 'limited'), (403, 'limited'), (503, 'offline')):
+                reply.status = status
+                with self.subTest(status=status), self.assertRaisesRegex(UpdateError, error):
+                    releases.metadata(releases.NAME, releases.LIMIT)
+            reply.status = 200
+            reply.getheader.side_effect = lambda name, default=None: '70000' if name == 'Content-Length' else default
+            with self.assertRaises(UpdateError):
+                releases.metadata(releases.NAME, releases.LIMIT)
+            reply.read1.assert_not_called()
+            connection.return_value.request.side_effect = TimeoutError
+            with self.assertRaisesRegex(UpdateError, 'offline'):
+                releases.metadata(releases.NAME, releases.LIMIT)
+
+    def test_missing_file_after_redirect_identifies_the_requested_asset(self):
+        item, _, _ = self.release()
+        with patch('http.client.HTTPSConnection') as connection:
+            redirect, missing = MagicMock(), MagicMock()
+            redirect.__enter__.return_value.status = 302
+            redirect.__enter__.return_value.getheader.return_value = 'https://release-assets.githubusercontent.com/opaque'
+            missing.__enter__.return_value.status = 404
+            for query, code in [(lambda: releases.metadata(releases.NAME, releases.LIMIT), 'missing'),
+                                (lambda: releases.metadata(releases.NAME + '.sig', 64), 'signature_missing'),
+                                (lambda: releases.download(item, io.BytesIO(), lambda *_: None), 'asset_missing')]:
+                connection.return_value.getresponse.side_effect = [redirect, missing]
+                with self.subTest(code=code), self.assertRaisesRegex(UpdateError, '^' + code + '$'):
+                    query()
+
+    def test_check_public_release_uses_local_signed_urls_and_hashes(self):
+        item, raw, proof = self.release()
+        with patch('releases.response', side_effect=map(io.BytesIO, [raw, proof, self.data])) as get, \
+             patch('builtins.print'):
+            sign_updates.verify_github(raw, proof, [item])
+            self.assertEqual([call.args[0] for call in get.call_args_list], [
+                releases.ROOT + '/latest/download/updates-v1.json',
+                releases.ROOT + '/latest/download/updates-v1.json.sig', item.url])
+        for bodies, message in [([b'wrong'], 'updates-v1.json differs'),
+                                ([raw, b'wrong'], 'updates-v1.json.sig differs'),
+                                ([raw, proof, b'wrong'], 'latest/download/.*corrupt')]:
+            with patch('releases.response', side_effect=map(io.BytesIO, bodies)), \
+                 self.assertRaisesRegex(UpdateError, message):
+                sign_updates.verify_github(raw, proof, [item])
+
+    def test_refetch_mismatched_metadata_only_once(self):
+        item, raw, signature = self.release()
+        for last in (signature, b'x' * 64):
+            # Only count the updater's backoff. Waiting for OpenSSL can also
+            # call time.sleep in subprocess when the system is busy.
+            with patch('releases.metadata', side_effect=[raw, b'x' * 64, raw, last]) as get, \
+                 patch('releases.time', wraps=time) as clock:
+                clock.sleep.return_value = None
+                if last == signature:
+                    self.assertEqual(releases.latest(self.key, self.edition)[0], item)
+                else:
+                    with self.assertRaisesRegex(UpdateError, 'signature'):
+                        releases.latest(self.key, self.edition)
+                self.assertEqual(get.call_count, 4)
+                clock.sleep.assert_called_once_with(1)
+
+    def test_reject_damaged_or_excess_data(self):
+        item, _, _ = self.release()
+        for payload in [self.data[1:], b'X' + self.data[1:], self.data+b'X']:
+            with patch('releases.response', return_value=io.BytesIO(payload)), self.assertRaises(UpdateError):
+                releases.download(item, io.BytesIO(), lambda *a: None)
+
+    def test_github_repository_not_yet_available(self):
+        for previews in (True, False):
+            with patch('releases.metadata', side_effect=UpdateError('missing')), \
+                    patch('releases.atom_tags', side_effect=UpdateError('feed')), \
+                    self.assertRaisesRegex(UpdateError, '^missing$'):
+                releases.latest(self.key, self.edition, include_prereleases=previews)
+
+    def test_no_stable_release_does_not_hide_a_bad_preview_signature(self):
+        with patch('releases.metadata', side_effect=[UpdateError('missing'), b'bad', bytes(64)]), \
+                patch('releases.atom_tags', return_value=['release-0.10.0alpha3']), \
+                self.assertRaisesRegex(UpdateError, '^signature$'):
+            releases.latest(self.key, self.edition, include_prereleases=True)
+
+    def copy(self):
+        image = self.folder / 'renamed.AppImage'
+        image.write_bytes(b'old' + installation.identity(self.info))
+        image.chmod(0o700)
+        return image
+
+    def installation(self, image=None, info=None):
+        install = installation.Installation(image or self.copy(), info or self.info, self.key)
+        def close():
+            for name in ('image_fd', 'parent_fd', 'folder_fd'):
+                fd = getattr(install, name, None)
+                if fd is not None:
+                    os.close(fd)
+        self.addCleanup(close)
+        return install
+
+    @contextmanager
+    def fixture_feed(self, payload=None):
+        real_run = subprocess.run
+        with patch('installation.latest', return_value=self.release()), \
+             patch('releases.response', return_value=io.BytesIO(payload or self.data)), \
+             patch('installation.subprocess.run') as runner:
+            def probe(args, **kwargs):
+                if args[-1] == '--version':
+                    return subprocess.CompletedProcess(args, 0, stdout=b'DiskLens 2.0.10\n')
+                return real_run(args, **kwargs)
+            runner.side_effect = probe
+            yield
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_separate_appimages_share_only_the_edited_preferences(self):
+        first = self.installation()
+        other = self.folder / 'other'
+        other.mkdir(mode=0o700)
+        image = other / first.image.name
+        image.write_bytes(first.image.read_bytes())
+        image.chmod(0o700)
+        second = self.installation(image)
+        start = dict(supervisor.DEFAULTS, automatic=True, include_prereleases=True)
+        off = supervisor.DEFAULTS.copy()
+        later = dict(start, interval=12)
+        with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.folder)), \
+                patch('installation.latest', side_effect=AssertionError('unexpected update check')), \
+                ThreadPoolExecutor(max_workers=2) as workers, ExitStack() as streams:
+            supervisor.save_choices(start)
+
+            def connect(install):
+                reader, sender = os.pipe()
+                receiver, writer = os.pipe()
+                session = supervisor.Session((reader, writer), install, self.info)
+                task = workers.submit(session.serve)
+                tx = streams.enter_context(os.fdopen(sender, 'wb', buffering=0))
+                rx = streams.enter_context(os.fdopen(receiver, 'rb', buffering=0))
+
+                def request(kind, **kwargs):
+                    tx.write(json.dumps(dict(type=kind, **kwargs)).encode() + b'\n')
+                    self.assertTrue(select.select([rx], [], [], 5)[0])
+                    return json.loads(rx.readline())
+
+                hello = request('started', version=self.info['version'], revision=self.info['revision'])
+                self.assertEqual(hello['preferences'], start)
+                return request, task
+
+            a, ta = connect(first)
+            b, tb = connect(second)
+            self.assertEqual(a('preferences', preferences=off)['preferences'], off)
+            merged = dict(off, interval=12)
+            self.assertEqual(b('preferences', preferences=later), dict(type='saved', preferences=merged))
+            self.assertEqual(a('check', automatic=True), dict(type='preferences_changed', preferences=merged))
+            self.assertEqual(b('check', automatic=True), dict(type='error', code='preferences'))
+            self.assertEqual(supervisor.load_choices(), (merged, False))
+            streams.close()
+            ta.result(timeout=5)
+            tb.result(timeout=5)
+        self.assertFalse(first.folder.exists() or second.folder.exists())
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_preview_revoked_during_desktop_exit(self):
+        install = self.installation()
+        original = install.image.read_bytes()
+        with self.fixture_feed():
+            item = install.check(lambda *a: None)
+        install.release = replace(item, source_tag='from-feed')
+        install.prepare()
+        with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.folder)), \
+                patch('supervisor.launch', return_value='started') as launch, \
+                patch('sys.stderr', io.StringIO()):
+            supervisor.save_choices(supervisor.DEFAULTS)
+            self.assertEqual(supervisor.restart(install), 0)
+            install.image_fd = None  # restart closed the original before relaunch
+            launch.assert_called_once_with(install, 'unchanged')
+        self.assertEqual(install.image.read_bytes(), original)
+        self.assertNotIn('trial', json.loads(install.state_file.read_bytes()))
+        self.assertFalse(install.pending.exists())
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_revoke_only_deferred_preview_and_protect_rollback(self):
+        install = self.installation()
+        with self.fixture_feed():
+            item = install.check(lambda *a: None)
+        preview = replace(item, source_tag='candidate')
+        install.discard_preview(item)
+        install.discard_preview(replace(preview, digest='0'*64))
+        self.assertEqual(install.pending.read_bytes(), self.data)
+        install.discard_preview(preview)
+        self.assertFalse(install.pending.exists())
+        with self.fixture_feed():
+            install.check(lambda *a: None)
+        install.prepare()
+        install.discard_preview(preview)
+        self.assertEqual(install.pending.read_bytes(), self.data)
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_sync_failure_after_exchange_restores_without_quarantine(self):
+        install = self.installation()
+        old = install.image.read_bytes()
+        with self.fixture_feed():
+            install.check(lambda *a: None)
+        install.prepare()
+        with patch.object(install, 'sync', side_effect=[OSError('sync failed'), None]), \
+                self.assertRaisesRegex(OSError, 'sync failed'):
+            install.swap()
+        self.assertEqual(install.image.read_bytes(), old)
+        self.assertEqual(install.pending.read_bytes(), self.data)
+        state = json.loads(install.state_file.read_bytes())
+        self.assertNotIn('trial', state)
+        self.assertNotIn('failed', state)
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_read_only_or_shared_location_cannot_be_replaced(self):
+        path = self.copy()
+        path.chmod(0o555)
+        with self.assertRaisesRegex(UpdateError, 'manual'):
+            installation.Installation(path, self.info, self.key)
+        path.chmod(0o700)
+        self.folder.chmod(0o770)
+        with self.assertRaisesRegex(UpdateError, 'manual'):
+            installation.Installation(path, self.info, self.key)
+        self.folder.chmod(0o700)
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_damaged_download_not_executable(self):
+        install = self.installation()
+        with self.fixture_feed(b'truncated'), self.assertRaisesRegex(UpdateError, 'corrupt'):
+            install.check(lambda *a: None)
+        self.assertFalse(install.pending.exists())
+        self.assertFalse((install.folder / 'partial').exists())
+        self.assertIsNone(install.release)
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_recheck_pending_before_exit(self):
+        install = self.installation()
+        old = install.image.read_bytes()
+        with self.fixture_feed():
+            install.check(lambda *a: None)
+        install.pending.write_bytes(b'tampered')
+        with self.assertRaisesRegex(UpdateError, 'corrupt'):
+            install.prepare()
+        self.assertEqual(install.image.read_bytes(), old)
+        # A rejected attempt leaves the running copy accessible to other launches.
+        self.installation(install.image)
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_multiple_sessions_block_restart(self):
+        install = self.installation()
+        second = self.installation(install.image)
+        with self.fixture_feed():
+            install.check(lambda *a: None)
+        with self.assertRaisesRegex(UpdateError, 'busy'):
+            second.reserve()
+        with self.assertRaisesRegex(UpdateError, 'busy'):
+            install.prepare()
+        fcntl.flock(second.image_fd, fcntl.LOCK_UN)
+        install.prepare()
+        self.assertIn('trial', json.loads(install.state_file.read_text()))
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_previous_signed_release_cannot_be_replayed_or_replaced(self):
+        install = self.installation()
+        with self.fixture_feed():
+            install.check(lambda *a: None)
+        with patch.dict(self.doc, {'version': '2.0.9', 'tag': 'release-2.0.9'}), \
+             patch.dict(self.target, {'name': self.target['name'].replace('2.0.10', '2.0.9')}), \
+             self.fixture_feed(), self.assertRaisesRegex(UpdateError, 'downgrade'):
+            install.check(lambda *a: None)
+        with patch.dict(self.target, {'sha256': 'a' * 64}), self.fixture_feed(), \
+             self.assertRaisesRegex(UpdateError, 'downgrade'):
+            install.check(lambda *a: None)
+        self.assertEqual(install.pending.read_bytes(), self.data)
+        self.assertIsNone(install.release)
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_stable_and_previews_share_replay_protection(self):
+        install = self.installation()
+        item, _, _ = self.release()
+        install.state = {'highest': [*releases.order('2.0.9', 1), 'a' * 64]}
+        with self.assertRaisesRegex(UpdateError, 'downgrade'):
+            install.remember(replace(item, version='2.0.8', source_tag='early'))
+        early = replace(item, source_tag='early', version='2.0.11')
+        install.remember(early)
+        install.remember(item)  # 2.0.10 stable is still eligible after declining 2.0.11.
+        with self.assertRaisesRegex(UpdateError, 'downgrade'):
+            install.remember(replace(early, source_tag=None, digest='b' * 64))
+        install.remember(replace(early, source_tag=None))  # unchanged promotion
+        self.assertEqual(install.state['highest'], [*early.number, early.digest])
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_interrupted_exchange_reconciles_only_recorded_files(self):
+        install = self.installation()
+        with self.fixture_feed():
+            install.check(lambda *a: None)
+        install.prepare()
+        install.swap()
+        fcntl.flock(install.folder_fd, fcntl.LOCK_UN)
+        resumed = self.installation(install.image, dict(self.info, version='2.0.10'))
+        old = install.pending.read_bytes()
+        resumed.pending.write_bytes(b'unknown file')
+        with self.assertRaisesRegex(UpdateError, 'changed'):
+            resumed.reserve()
+        self.assertIn('trial', json.loads(resumed.state_file.read_text()))
+        resumed.pending.write_bytes(old)
+        resumed.reserve()
+        self.assertNotIn('trial', json.loads(resumed.state_file.read_text()))
+        self.assertEqual(install.image.read_bytes(), self.data)
+        self.assertEqual(resumed.pending.read_bytes(), old)
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_reclaim_only_interrupted_download_before_space_check(self):
+        install = self.installation()
+        install.reserve()
+        old = install.image.read_bytes()
+        partial = install.folder / 'partial'
+        partial.write_bytes(self.data[:-1])
+        install.pending.write_bytes(b'previous candidate')
+        install.pending.chmod(0o700)
+        def free(path):
+            self.assertEqual(path, install.folder)
+            self.assertFalse(partial.exists())
+            self.assertEqual(install.pending.read_bytes(), b'previous candidate')
+            return MagicMock(free=1024**2 + len(self.data) + 1)
+        with self.fixture_feed(), patch('shutil.disk_usage', side_effect=free):
+            self.assertIsNotNone(install.check(lambda *a: None))
+        self.assertEqual(install.pending.read_bytes(), self.data)
+        self.assertEqual(install.image.read_bytes(), old)
+        self.assertFalse(partial.exists())
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_insufficient_space_preserves_previous_image(self):
+        install = self.installation()
+        old = install.image.read_bytes()
+        with self.fixture_feed(), patch('shutil.disk_usage') as usage, self.assertRaisesRegex(UpdateError, 'space'):
+            usage.return_value.free = 0
+            install.check(lambda *a: None)
+        self.assertFalse(install.pending.exists())
+        self.assertEqual(install.image.read_bytes(), old)
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_recheck_live_after_exit(self):
+        install = self.installation()
+        with self.fixture_feed():
+            install.check(lambda *a: None)
+        install.prepare()
+        install.image.unlink()
+        install.image.write_bytes(b'a different file')
+        install.image.chmod(0o700)
+        with self.assertRaisesRegex(UpdateError, 'changed'):
+            install.swap()
+        self.assertEqual(install.image.read_bytes(), b'a different file')
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_no_edition_substitution_or_linked_files(self):
+        original = self.copy()
+        alias = self.folder / 'alias'
+        alias.symlink_to(original)
+        with self.assertRaises(UpdateError):
+            installation.Installation(alias, self.info, self.key)
+        with self.assertRaises(UpdateError):
+            installation.Installation(original, dict(self.info, edition='x86_64-v3'), self.key)
+        os.link(original, self.folder / 'hard')
+        with self.assertRaises(UpdateError):
+            installation.Installation(original, self.info, self.key)
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_same_or_newer_local_version_does_not_download(self):
+        install = self.installation()
+        with patch('installation.latest', return_value=self.release()), patch('installation.download') as fetch:
+            for local in ('2.0.10', '3.0.0'):
+                install.current = releases.order(local, 1)
+                self.assertIsNone(install.check(lambda *a: None))
+            fetch.assert_not_called()
+            self.assertFalse(install.folder.exists())

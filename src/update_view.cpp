@@ -1,0 +1,291 @@
+// Adapted from iruixos Vocum and LinkWatch under assets/LICENSE-iruixos.txt.
+#include "update_view.hpp"
+#include "brandcredit.hpp"
+#include "window.hpp"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFile>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QPainter>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
+#include <QStyle>
+#include <QTextBrowser>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+#include <QAccessibilityHints>
+#include <QStyleHints>
+#endif
+
+namespace lens {
+VersionButton::VersionButton(QWidget *owner):QAbstractButton(owner),pulse(this) {
+    setText("DiskLens "+QString(version));
+    setObjectName("disklensVersion");
+    setCursor(Qt::PointingHandCursor);
+    setFocusPolicy(Qt::StrongFocus);
+    setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed);
+    pulse.setObjectName("updatePulse");
+    pulse.setDuration(2400);
+    pulse.setLoopCount(-1);
+    pulse.setStartValue(0.);
+    pulse.setEndValue(1.);
+    pulse.setEasingCurve(QEasingCurve::SineCurve);
+    connect(&pulse,&QVariantAnimation::valueChanged,this,[this]{update();});
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    connect(QApplication::styleHints()->accessibility(),&QAccessibilityHints::motionPreferenceChanged,
+            this,&VersionButton::refreshMotion);
+#endif
+    setReady(false);
+}
+
+QSize VersionButton::sizeHint() const {
+    // Reserve room for the status dot even before the first check.
+    return {fontMetrics().horizontalAdvance(text())+17,qMax(34,fontMetrics().height()+8)};
+}
+
+bool VersionButton::event(QEvent *event) {
+    const bool handled=QAbstractButton::event(event);
+    switch (event->type()) {
+    case QEvent::Show: case QEvent::Hide: case QEvent::StyleChange:
+        refreshMotion();
+        break;
+    case QEvent::Enter: case QEvent::Leave: case QEvent::FocusIn: case QEvent::FocusOut:
+        update();
+        break;
+    default: break;
+    }
+    return handled;
+}
+
+void VersionButton::keyPressEvent(QKeyEvent *event) {
+    if (event->key()==Qt::Key_Return || event->key()==Qt::Key_Enter) {
+        event->accept();
+        if (!event->isAutoRepeat()) click();
+    } else QAbstractButton::keyPressEvent(event);
+}
+
+void VersionButton::setReady(bool value) {
+    ready=value;
+    const auto action=ready?"Update ready · View and restart":"Check for updates and change update settings";
+    setAccessibleName(text()+" · "+action);
+    setToolTip(action);
+    refreshMotion();
+}
+
+void VersionButton::setReducedMotion(bool value) {
+    reducedMotion=value;
+    refreshMotion();
+}
+
+void VersionButton::refreshMotion() {
+    const bool run=ready && isVisible() && !window()->isMinimized() && !reducedMotion && allowsMotion(*this);
+    if (run && pulse.state()!=QAbstractAnimation::Running) pulse.start();
+    if (!run) pulse.stop();
+    update();
+}
+
+void VersionButton::paintEvent(QPaintEvent *) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const bool active=underMouse() || hasFocus();
+    const double amount=pulse.state()==QAbstractAnimation::Running?pulse.currentValue().toDouble():.5;
+    if (ready) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(theme::mix(colors.link,colors.good,amount));
+        const qreal r=2.6+1.5*amount;
+        p.drawEllipse(QPointF(width()-7,height()/2.),r,r);
+    }
+    auto f=font();
+    f.setUnderline(active || ready);
+    p.setFont(f);
+    p.setPen(ready?theme::mix(colors.link,colors.ink,amount):active?colors.link:colors.muted);
+    p.drawText(rect().adjusted(2,0,-11,0),Qt::AlignVCenter|Qt::AlignLeft,text());
+    if (hasFocus()) {
+        p.setPen(QPen(colors.warning,1,Qt::DotLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),4,4);
+    }
+}
+
+namespace {
+QLabel *line(const char *name,const QString &text={}) {
+    auto label=new QLabel;
+    label->setObjectName(name);
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
+    label->setText(text);
+    return label;
+}
+
+QPushButton *action(const char *name,const char *text) {
+    auto button=new QPushButton(text);
+    button->setObjectName(name);
+    // A notification appearing while someone types must never accept a restart.
+    button->setAutoDefault(false);
+    button->setDefault(false);
+    return button;
+}
+
+QLabel *heading(QVBoxLayout *layout,QLabel *mark,const char *name) {
+    auto row=new QHBoxLayout;
+    row->setSpacing(14);
+    auto title=line(name);
+    row->addWidget(mark,0,Qt::AlignVCenter);
+    row->addWidget(title,1);
+    layout->addLayout(row);
+    return title;
+}
+
+QSize limit(QWidget *owner) {
+    return owner->size().boundedTo(owner->screen()->availableGeometry().size())-QSize(32,60);
+}
+
+class OfflineNotes final : public QTextBrowser {
+    // Render only the bundled text, even for Markdown containing images or links.
+    QVariant loadResource(int,const QUrl &) override {return {};}
+};
+}
+
+UpdateDialog::UpdateDialog(QWidget *owner):QDialog(owner) {
+    setObjectName("disklensUpdates");
+    setWindowTitle("DiskLens updates");
+    setModal(true);
+    auto layout=new QVBoxLayout(this);
+    layout->setContentsMargins(24,20,24,22);
+    layout->setSpacing(16);
+    mark=new QLabel;
+    title=heading(layout,mark,"updateTitle");
+    scroll=new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto content=new QWidget;
+    auto body=new QVBoxLayout(content);
+    body->setContentsMargins(0,0,0,0);
+    body->setSpacing(14);
+    body->setAlignment(Qt::AlignTop);
+    description=line("updateDescription");
+    body->addWidget(description);
+    progress=new QProgressBar;
+    progress->setObjectName("updateProgress");
+    progress->setAccessibleName("Downloading DiskLens");
+    progress->setRange(0,100);
+    progress->setTextVisible(false);
+    body->addWidget(progress);
+    auto card=new QFrame;
+    card->setObjectName("card");
+    preferences=card;
+    auto options=new QVBoxLayout(card);
+    options->setContentsMargins(17,15,17,15);
+    options->setSpacing(13);
+    automatic=new QCheckBox("Check and download updates on startup");
+    automatic->setObjectName("automaticUpdates");
+    options->addWidget(automatic);
+    auto schedule=new QHBoxLayout;
+    auto caption=line("updateSchedule","Check again");
+    interval=new QComboBox;
+    interval->setObjectName("updateInterval");
+    interval->setAccessibleName("Check again while DiskLens is open");
+    interval->addItem("Only on startup",0);
+    interval->addItem("Every hour",1);
+    for (int hours:{6,12,24}) interval->addItem(QString("Every %1 hours").arg(hours),hours);
+    caption->setBuddy(interval);
+    schedule->addWidget(caption);
+    schedule->addStretch();
+    schedule->addWidget(interval);
+    options->addLayout(schedule);
+    previews=new QCheckBox("Include pre-releases");
+    previews->setObjectName("includePrereleases");
+    previews->setToolTip("Also check for signed previews such as alpha, beta and release candidates.");
+    options->addWidget(previews);
+    body->addWidget(card);
+    warning=line("updateWarning");
+    body->addWidget(warning);
+    privacy=line("updatePrivacy");
+    body->addWidget(privacy);
+    scroll->setWidget(content);
+    layout->addWidget(scroll,1);
+    auto buttons=new QHBoxLayout;
+    dismiss=action("dismissUpdates","Close");
+    manual=action("manualUpdates","Manual only");
+    enable=action("enableUpdates","Enable automatic checks");
+    releases=action("openReleases","Open releases");
+    check=action("checkUpdates","Check for updates");
+    install=action("installUpdate","Restart && install");
+    install->setAccessibleName("Restart and install");
+    buttons->addStretch();
+    for (auto button:{dismiss,manual,releases,check,enable,install}) buttons->addWidget(button);
+    layout->addLayout(buttons);
+    connect(dismiss,&QPushButton::clicked,this,&QDialog::reject);
+}
+
+void UpdateDialog::reject() {
+    if (!installing) QDialog::reject();
+}
+
+void UpdateDialog::fit() {
+    ensurePolished();
+    mark->setPixmap(logo().pixmap(QSize(44,44),devicePixelRatioF()));
+    const auto maximum=limit(parentWidget());
+    const int width=qMin(532,maximum.width());
+    const int room=width-48-style()->pixelMetric(QStyle::PM_ScrollBarExtent)-2;
+    auto body=scroll->widget()->layout();
+    const int content=qMax(body->totalHeightForWidth(room),scroll->widget()->minimumSizeHint().height());
+    const int height=content+qMax(44,title->heightForWidth(width-108))+qMax(46,install->sizeHint().height())+78;
+    setFixedSize(width,qMin(maximum.height(),qMax(210,height)));
+}
+
+void fitResult(QDialog *dialog) {
+    const auto maximum=limit(dialog->parentWidget());
+    dialog->setMaximumSize(maximum);
+    dialog->resize(QSize(562,dialog->findChild<QTextBrowser*>()?462:228).boundedTo(maximum));
+}
+
+QDialog *updateResult(QWidget *owner,const QString &result) {
+    auto dialog=new QDialog(owner);
+    dialog->setObjectName("updateResult");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setModal(true);
+    dialog->setWindowTitle("DiskLens update");
+    auto layout=new QVBoxLayout(dialog);
+    layout->setContentsMargins(24,22,24,22);
+    layout->setSpacing(14);
+    auto mark=new QLabel;
+    mark->setPixmap(logo().pixmap(QSize(44,44),owner->devicePixelRatioF()));
+    auto title=heading(layout,mark,"updateResultTitle");
+    bool updated=result=="updated";
+    const auto build=QString(version)+(packageRevision>1?QString(" r%1").arg(packageRevision):QString());
+    title->setText(updated?"DiskLens "+build+" installed":"DiskLens "+build+" reopened");
+    const QString message=updated?"Update complete. DiskLens is ready to scan in standard mode.":
+        result=="restored"?"The new version could not start. DiskLens restored your previous AppImage.":
+        "The update could not be installed. Your previous AppImage is unchanged.";
+    layout->addWidget(line("updateResultDetail",message));
+    if (updated) {
+        layout->addWidget(line("heading","What’s new"));
+        auto notes=new OfflineNotes;
+        notes->setObjectName("releaseNotes");
+        notes->setAccessibleName("Release notes");
+        notes->setOpenExternalLinks(false);
+        notes->setOpenLinks(false);
+        notes->setTextInteractionFlags(Qt::TextSelectableByKeyboard|Qt::TextSelectableByMouse);
+        notes->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        QFile file(QCoreApplication::applicationDirPath()+"/../updates/changes.md");
+        if (file.open(QIODevice::ReadOnly) && file.size()>0 && file.size()<=65536)
+            notes->document()->setMarkdown(QString::fromUtf8(file.readAll()),QTextDocument::MarkdownNoHTML);
+        else notes->setPlainText("This build has no release notes.");
+        notes->moveCursor(QTextCursor::Start);
+        layout->addWidget(notes,1);
+    }
+    auto close=action("closeUpdateResult","Close");
+    layout->addWidget(close,0,Qt::AlignRight);
+    close->setFocus();
+    QObject::connect(close,&QPushButton::clicked,dialog,&QDialog::accept);
+    fitResult(dialog);
+    return dialog;
+}
+}

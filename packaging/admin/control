@@ -1,0 +1,10 @@
+Package: disklens-admin
+Version: @VERSION@-1
+Architecture: amd64
+Maintainer: iruixos
+Section: utils
+Priority: optional
+Pre-Depends: libc6 (>= 2.38), libgcc-s1, libstdc++6 (>= 13), libseccomp2, libsystemd0 (>= 243), systemd, polkitd, dbus-system-bus
+Homepage: https://iruixos.com
+Description: Optional read-only administrator scanner for DiskLens
+ Scans protected folders on demand. Each scan requires authorization.

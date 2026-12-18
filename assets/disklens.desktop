@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=iruixos DiskLens
+GenericName=Disk Usage Analyzer
+Comment=Find the largest files and directories on mounted drives
+Exec=disklens
+Icon=disklens
+Terminal=false
+Categories=System;Filesystem;
+Keywords=storage;usage;disk;space;size;folders;

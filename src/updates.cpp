@@ -1,0 +1,439 @@
+// Adapted from iruixos Vocum and LinkWatch under assets/LICENSE-iruixos.txt.
+#include "updates.hpp"
+#include "update_view.hpp"
+#include "window.hpp"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QMessageBox>
+#include <QDir>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QSocketNotifier>
+#include <cerrno>
+#include <csignal>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace lens {
+namespace {
+
+QString failure(const QString &code) {
+    if (code == "offline" || code == "feed")
+        return "Couldn’t reach GitHub Releases. Check your connection and try again.";
+    if (code == "limited") return "GitHub is limiting requests. Try again later.";
+    if (code == "preferences") return "Update settings changed in another window. Reopen DiskLens to use them.";
+    if (code == "signature_missing" || code == "asset_missing")
+        return "The latest GitHub release is missing an update file. Try again later.";
+    if (code == "edition") return "This release has no update for your AppImage edition.";
+    if (code == "expired") return "The signed update information expired. Check your clock or open releases.";
+    if (code == "openssl") return "Install OpenSSL 3 to verify signed updates.";
+    if (code == "busy") return "Another copy is using this AppImage. Close it and try again.";
+    if (code == "space") return "Free up space on the drive containing DiskLens and try again.";
+    if (code == "manual" || code == "storage")
+        return "DiskLens needs a writable AppImage in a folder you own. Check permissions and available disk space.";
+    if (code == "changed") return "The AppImage or its folder changed. Reopen DiskLens and try again.";
+    if (code == "incompatible") return "The new AppImage couldn’t start on this computer. Your copy is unchanged.";
+    if (code == "failed") return "This build failed to start previously. DiskLens will wait for a newer build.";
+    if (code == "corrupt") return "The download failed its integrity check. Your copy is unchanged.";
+    return "DiskLens couldn’t verify this update. Your copy is unchanged.";
+}
+
+QString manualGuidance() {
+    if (qEnvironmentVariableIsSet("APPIMAGE"))
+        return "In-app updates need a writable AppImage in a folder you own, Python 3.10 or later and OpenSSL 3. You can also download a new AppImage manually.";
+    return "Use your package manager or download a newer build. In-app updates are available in the DiskLens AppImage.";
+}
+
+QString revision(int number) {
+    return number > 1 ? QString(" r%1").arg(number) : QString();
+}
+
+bool preparePipe(int fd, int direction) {
+    struct stat st{};
+    const int flags = fcntl(fd, F_GETFL);
+    return fd > 2 && flags >= 0 && (flags & O_ACCMODE) == direction &&
+           fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode) &&
+           fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
+}
+
+}
+
+bool Updates::attach() {
+    const auto fds = qgetenv("DISKLENS_UPDATE_FD").split(',');
+    qunsetenv("DISKLENS_UPDATE_FD");
+    if (fds.size() != 2 || !qEnvironmentVariableIsSet("APPIMAGE") ||
+        QDir(qEnvironmentVariable("APPDIR") + "/usr/bin") != QDir(QCoreApplication::applicationDirPath()))
+        return false;
+    const int read = fds[0].toInt(), write = fds[1].toInt();
+    if (read == write || !preparePipe(read, O_RDONLY) || !preparePipe(write, O_WRONLY)) return false;
+    // If the supervisor exits, handle EPIPE without interrupting a scan.
+    std::signal(SIGPIPE, SIG_IGN);
+    reader_ = read;
+    writer_ = write;
+    return true;
+}
+
+void Updates::disconnectChannel() {
+    if (notifier_) notifier_->setEnabled(false);
+    if (reader_ >= 0) ::close(reader_);
+    if (writer_ >= 0) ::close(writer_);
+    reader_ = writer_ = -1;
+    supported = pending = saving = first = false;
+    startup.stop();
+    periodic.stop();
+    notice.stop();
+    state = State::Error;
+    detail = "The updater stopped. Reopen DiskLens to check again. Your AppImage is unchanged.";
+    render();
+}
+
+void Updates::send(const QJsonObject &message) {
+    const auto data = QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n';
+    ssize_t written;
+    do { written = ::write(writer_, data.constData(), data.size()); } while (written < 0 && errno == EINTR);
+    if (written != data.size()) disconnectChannel();
+}
+
+void Updates::readMessages() {
+    char bytes[4096];
+    while (notifier_->isEnabled()) {
+        const auto size = ::read(reader_, bytes, sizeof(bytes));
+        if (size < 0 && errno == EINTR) continue;
+        if (size < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+        if (size <= 0) return disconnectChannel();
+        buffer_.append(bytes, size);
+        while (notifier_->isEnabled()) {
+            auto end = buffer_.indexOf('\n');
+            if (end < 0 && buffer_.size() <= 4096) break;
+            if (end < 0 || end > 4096) return disconnectChannel();
+            const auto msg = QJsonDocument::fromJson(buffer_.first(end)).object();
+            buffer_.remove(0, end + 1);
+            if (!receive(msg)) return disconnectChannel();
+        }
+    }
+}
+
+Updates::Updates(Window *panel):QObject(panel),owner(panel),button_(new VersionButton(panel)) {
+    connect(button_,&QAbstractButton::clicked,this,&Updates::open);
+    startup.setObjectName("updateStartup");
+    periodic.setObjectName("updatePeriodic");
+    notice.setObjectName("updateNotice");
+    for (auto *timer:{&startup,&periodic,&notice}) {
+        timer->setParent(this);
+        timer->setSingleShot(true);
+    }
+    connect(&startup,&QTimer::timeout,this,[this]{check(true);});
+    connect(&periodic,&QTimer::timeout,this,[this]{check(true);});
+    connect(&notice,&QTimer::timeout,this,&Updates::presentNotice);
+    owner->installEventFilter(this);
+}
+
+Updates::~Updates() {
+    if (reader_>=0) ::close(reader_);
+    if (writer_>=0) ::close(writer_);
+}
+
+QWidget *Updates::button() const {return button_;}
+void Updates::setReducedMotion(bool value) {button_->setReducedMotion(value);}
+
+void Updates::setBusy(bool value) {
+    busy=value;
+    // No modal can obscure scan controls, including Pause and Stop.
+    button_->setEnabled(!busy);
+    if (!busy && pending) notice.start(200);
+}
+
+void Updates::start() {
+    if (notifier_ || !attach()) return;
+    makeDialog();
+    notifier_=new QSocketNotifier(reader_,QSocketNotifier::Read,this);
+    connect(notifier_,&QSocketNotifier::activated,this,&Updates::readMessages);
+    // A restart is acknowledged only after the restricted desktop has shown
+    // its window and entered the event loop.
+    QTimer::singleShot(0,this,[this]{
+        send({{"type","started"},{"version",version},{"revision",packageRevision}});
+    });
+}
+
+void Updates::makeDialog() {
+    if (dialog) return;
+    dialog=new UpdateDialog(owner);
+    connect(dialog->check,&QPushButton::clicked,this,[this]{check(false);});
+    connect(dialog->install,&QPushButton::clicked,this,&Updates::install);
+    connect(dialog->releases,&QPushButton::clicked,this,[this]{
+        owner->desktop.openWebsite(dialog,Desktop::Website::Releases);
+    });
+    for (auto button:{dialog->enable,dialog->manual}) {
+        connect(button,&QPushButton::clicked,this,[this,button]{
+            dialog->automatic->setChecked(button==dialog->enable);
+            savePreferences();
+        });
+    }
+    for (auto box:{dialog->automatic,dialog->previews}) {
+        connect(box,&QCheckBox::clicked,this,[this]{if (!first) savePreferences();});
+    }
+    connect(dialog->interval,&QComboBox::activated,this,[this]{if (!first) savePreferences();});
+    connect(dialog,&QDialog::finished,this,[this]{
+        // Escape leaves automatic checks off. Only an explicit choice persists.
+        if (first && !saving) {
+            first=false;
+            applyPreferences(preferences);
+        }
+    });
+}
+
+bool Updates::eventFilter(QObject *obj,QEvent *event) {
+    if (obj==owner) {
+        if (event->type()==QEvent::Show || event->type()==QEvent::WindowStateChange) {
+            button_->refreshMotion();
+            if (pending) notice.start(150);
+        }
+        if (event->type()==QEvent::Resize) {
+            if (dialog && dialog->isVisible()) dialog->fit();
+            if (resultDialog) fitResult(resultDialog);
+        }
+    }
+    return false;
+}
+
+bool Updates::canInstall() const {
+    auto modal=QApplication::activeModalWidget();
+    return !busy && !owner->progress && !owner->authorizing && !owner->inhibitors &&
+        !owner->closeNotice && !QApplication::activePopupWidget() &&
+        (!modal || modal==dialog) && owner->isVisible() && !owner->isMinimized();
+}
+
+void Updates::open() {
+    if (!canInstall() || !pendingResult.isEmpty()) return;
+    makeDialog();
+    pending=false;
+    render();
+    dialog->fit();
+    dialog->open();
+    (first?dialog->manual:dialog->dismiss)->setFocus();
+}
+
+void Updates::presentNotice() {
+    if (!pending || busy || !owner->isVisible() || owner->isMinimized()) return;
+    if (!canInstall()) {
+        notice.start(500);
+        return;
+    }
+    if (!pendingResult.isEmpty()) {
+        pending=false;
+        resultDialog=updateResult(owner,pendingResult);
+        pendingResult.clear();
+        resultDialog->open();
+    } else open();
+}
+
+bool Updates::working() const {
+    return saving || state==State::Checking || state==State::Downloading || state==State::Installing;
+}
+
+void Updates::savePreferences() {
+    if (!supported || working()) return;
+    saving=true;
+    startup.stop();
+    periodic.stop();
+    QJsonObject choices{{"automatic",dialog->automatic->isChecked()},
+                        {"include_prereleases",dialog->previews->isChecked()},
+                        {"interval",dialog->interval->currentData().toInt()}};
+    render();
+    send({{"type",first?"initial_preferences":"preferences"},{"preferences",choices}});
+}
+
+void Updates::applyPreferences(const QJsonObject &choices) {
+    preferences=choices;
+    dialog->automatic->setChecked(choices["automatic"].toBool());
+    dialog->previews->setChecked(choices["include_prereleases"].toBool());
+    dialog->interval->setCurrentIndex(dialog->interval->findData(choices["interval"].toInt(6)));
+}
+
+void Updates::schedule(bool initial) {
+    periodic.stop();
+    startup.stop();
+    if (!supported || working() || !preferences["automatic"].toBool() || state==State::Ready) return;
+    int hours=preferences["interval"].toInt();
+    if (initial) startup.start(3000);
+    else if (hours) periodic.start(hours*3600000);
+}
+
+void Updates::check(bool automatic) {
+    if (!supported || first || working() || state==State::Ready) return;
+    startup.stop();
+    periodic.stop();
+    state=State::Checking;
+    render();
+    send({{"type","check"},{"automatic",automatic}});
+}
+
+void Updates::install() {
+    if (!supported || working() || state!=State::Ready || !dialog->isVisible() || !canInstall()) return;
+    state=State::Installing;
+    render();
+    send({{"type","install"},{"id",digest}});
+}
+
+bool Updates::receive(const QJsonObject &msg) {
+    const auto type=msg["type"].toString();
+    auto choices=msg["preferences"].toObject();
+    if (type=="hello" || type=="saved" || type=="preferences_changed") {
+        if (!choices["automatic"].isBool() || !choices["include_prereleases"].isBool() ||
+            dialog->interval->findData(choices["interval"].toInt(-1))<0) return false;
+    }
+    if (!connected) {
+        if (type!="hello" || msg["revision"].toInt()!=packageRevision || !msg["supported"].isBool()) return false;
+        connected=true;
+        supported=msg["supported"].toBool();
+        applyPreferences(choices);
+        auto result=msg["result"].toString();
+        if (result=="updated" || result=="restored" || result=="unchanged") pendingResult=result;
+        first=supported && msg["first"].toBool() && pendingResult.isEmpty();
+        pending=first || !pendingResult.isEmpty();
+        if (pending) notice.start(350);
+        schedule(true);
+    } else if (type=="preferences_changed" && !saving && working()) {
+        applyPreferences(choices);
+        digest.clear();
+        candidate.clear();
+        pending=false;
+        state=State::Current;
+        detail="Update settings changed in another window. Review the current choices and check again.";
+        saveError=false;
+        schedule();
+    } else if (saving && (type=="saved" || type=="preferences_error")) {
+        saving=false;
+        saveError=type=="preferences_error";
+        if (saveError) {
+            applyPreferences(preferences);
+            schedule();
+        } else {
+            const bool channel=preferences["include_prereleases"]!=choices["include_prereleases"];
+            const bool enabled=!preferences["automatic"].toBool() && choices["automatic"].toBool();
+            applyPreferences(choices);
+            if (channel) {
+                digest.clear();
+                candidate.clear();
+                state=State::Idle;
+                pending=false;
+            }
+            if (first) {
+                first=false;
+                dialog->accept();
+            }
+            schedule(enabled || channel);
+        }
+    } else if (type=="quit" && state==State::Installing && msg["id"].toString()==digest) {
+        if (!dialog->isVisible() || !canInstall()) return false;
+        notifier_->setEnabled(false);
+        // Window's destructor joins workers. The parent requires both this
+        // specific exit code and the matching, freshly authorized digest.
+        QCoreApplication::exit(42);
+        return true;
+    } else if (type=="error") {
+        const auto code=msg["code"].toString();
+        if (code=="missing" || code=="channel") {
+            state=State::Current;
+            detail=preferences["include_prereleases"].toBool()?
+                "No signed release is available yet.":"No signed stable release is available yet.";
+        } else {
+            state=State::Error;
+            detail=failure(code);
+        }
+        schedule();
+    } else if (state==State::Checking || state==State::Downloading) {
+        if (type=="checking") return true;
+        if (type=="progress") {
+            const int received=msg["received"].toInt(),total=msg["total"].toInt();
+            if (received<0 || total<=0 || received>total) return false;
+            state=State::Downloading;
+            detail=QString("%1 of %2").arg(amount(received),amount(total));
+            dialog->progress->setValue(int(100LL*received/total));
+        } else if (type=="current") {
+            state=State::Current;
+            detail="You have the latest available version for these settings.";
+            schedule();
+        } else if (type=="ready") {
+            const auto next=msg["version"].toString();
+            const int rev=msg["revision"].toInt();
+            digest=msg["id"].toString();
+            if (!QRegularExpression("^[a-z0-9.-]{5,56}$").match(next).hasMatch() || rev<1 ||
+                !QRegularExpression("^[a-f0-9]{64}$").match(digest).hasMatch() ||
+                !msg["prerelease"].isBool() || (msg["prerelease"].toBool() &&
+                                               !preferences["include_prereleases"].toBool())) return false;
+            candidate=next+revision(rev);
+            state=State::Ready;
+            pending=!dialog->isVisible();
+            if (pending) notice.start(150);
+        } else return false;
+    } else return false;
+    render();
+    return true;
+}
+
+void Updates::render() {
+    const bool ready=state==State::Ready;
+    const bool installing=state==State::Installing;
+    button_->setReady(ready);
+    QString title="DiskLens "+QString(version)+revision(packageRevision), description;
+    QString warning;
+    if (first) {
+        title="Keep DiskLens up to date?";
+        description="DiskLens can check GitHub when you open the app and download verified updates in the background. You decide when to restart.";
+    } else if (state==State::Error) {
+        title="Couldn’t update DiskLens";
+        description=detail;
+    } else if (!supported) {
+        description=manualGuidance();
+    } else if (ready) {
+        title="DiskLens "+candidate+" is ready";
+        description="Version "+QString(version)+revision(packageRevision)+" is installed. The update is verified. DiskLens will reopen in standard mode.";
+        if (owner->report || owner->standard)
+            warning="Restarting clears your current scan results and comparisons.";
+    } else if (installing) {
+        title="Preparing to restart";
+        description="Checking the AppImage again before installation…";
+    } else if (state==State::Checking) {
+        description="Checking GitHub for signed releases…";
+    } else if (state==State::Downloading) {
+        title="Downloading update";
+        description=detail;
+    } else if (state==State::Current) {
+        description=detail;
+    } else {
+        description="Check for signed AppImage updates on GitHub. DiskLens asks before restarting.";
+    }
+    if (saveError) {
+        if (!warning.isEmpty()) warning+="\n";
+        warning+="Couldn’t save update settings. Your previous choices still apply.";
+    }
+    dialog->installing=installing;
+    dialog->title->setText(title);
+    dialog->description->setText(description);
+    dialog->warning->setText(warning);
+    dialog->warning->setVisible(!warning.isEmpty());
+    dialog->privacy->setText(first?"Scan data stays on this computer. Change these settings later by selecting the version in the footer.":
+        "Only the AppImage is updated. Manage the optional admin helper separately in Settings → About.");
+    dialog->privacy->setVisible(supported && !installing);
+    dialog->progress->setVisible(state==State::Downloading);
+    dialog->preferences->setVisible(supported && !installing);
+    dialog->preferences->setEnabled(!working());
+    dialog->automatic->setVisible(!first);
+    dialog->interval->setEnabled(first || dialog->automatic->isChecked());
+    dialog->dismiss->setText(ready?"Later":"Close");
+    dialog->dismiss->setVisible(!first && !installing);
+    dialog->releases->setVisible(!first && (!supported || state==State::Error));
+    dialog->check->setVisible(supported && !first && !ready && !installing);
+    dialog->install->setVisible(ready);
+    for (auto button:{dialog->enable,dialog->manual}) button->setVisible(first);
+    for (auto button:{dialog->enable,dialog->manual,dialog->check,dialog->install}) button->setEnabled(!working());
+    if (dialog->isVisible()) dialog->fit();
+}
+}

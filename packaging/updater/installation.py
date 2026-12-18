@@ -1,0 +1,299 @@
+"""Same-filesystem staging and reversible replacement of one DiskLens AppImage."""
+from __future__ import annotations
+
+import ctypes
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tempfile
+
+from releases import UpdateError, authenticate, channel_for, download, latest, order, require, unique
+
+# The builder appends a build identity after the SquashFS payload. It prevents a
+# stale APPIMAGE pointing to an unrelated executable from becoming our target.
+MARKER = b'\0DiskLens-AppImage-v1\0'
+
+
+def identity(info):
+    raw = json.dumps(info, sort_keys=True, separators=(',', ':')).encode()
+    return MARKER + hashlib.sha256(raw).digest()
+
+
+def digest(path):
+    hasher = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(256 * 1024), b''):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def regular(path):
+    st = path.lstat()
+    require(stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_nlink == 1
+            and not st.st_mode & 0o6022 and st.st_mode & stat.S_IXUSR
+            and st.st_mode & stat.S_IWUSR, 'manual')
+    return st
+
+
+def matches(path, info):
+    marker = identity(info)
+    with path.open('rb') as stream:
+        stream.seek(-len(marker), os.SEEK_END)
+        return stream.read() == marker
+
+
+def lock(fd, mode):
+    try:
+        fcntl.flock(fd, mode | fcntl.LOCK_NB)
+    except BlockingIOError as exc:
+        raise UpdateError('busy') from exc
+
+
+def exchange(parent, name, folder):
+    """Both paths always exist. An unsupported filesystem leaves both intact."""
+    try:
+        rename = ctypes.CDLL(None, use_errno=True).renameat2
+    except AttributeError as exc:
+        raise UpdateError('manual') from exc
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(parent, os.fsencode(name), folder, b'pending', 2):  # RENAME_EXCHANGE
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+
+
+def clean_env():
+    env = os.environ.copy()
+    for name in ('APPDIR', 'APPIMAGE', 'ARGV0', 'OWD', 'APPIMAGE_EXTRACT_AND_RUN',
+                 'APPIMAGE_MOUNT', 'TARGET_APPIMAGE', 'DISKLENS_UPDATE_FD', 'DISKLENS_UPDATE_ACK',
+                 'DISKLENS_APPIMAGE_EXTRACTED', 'DISKLENS_UPDATE_RESULT'):
+        env.pop(name, None)
+    return env
+
+
+def command(image, *args):
+    """Preserve how the outer image was opened, never replay user-supplied arguments."""
+    extract = (Path(os.getenv('APPDIR', '')).name.startswith('appimage_extracted_')
+               or 'APPIMAGE_EXTRACT_AND_RUN' in os.environ or os.getenv('DISKLENS_APPIMAGE_EXTRACTED') == '1')
+    return [str(image), *(['--appimage-extract-and-run'] if extract else []), *args]
+
+
+class Installation:
+    def __init__(self, image, info, key):
+        self.image, self.info, self.key = image, info, key
+        self.parent = image.parent
+        require(os.getuid() == os.geteuid() != 0 and image.is_absolute()
+                and image.resolve(strict=True) == image, 'manual')
+        self.parent_stat = self.parent.stat()
+        require(self.parent_stat.st_uid == os.getuid() and not self.parent_stat.st_mode & 0o022
+                and os.access(self.parent, os.W_OK | os.X_OK), 'manual')
+        self.original = regular(image)
+        require(matches(image, info), 'manual')
+        self.image_fd = os.open(image, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            require(os.path.samestat(self.original, os.fstat(self.image_fd)), 'changed')
+            lock(self.image_fd, fcntl.LOCK_SH)
+        except BaseException:
+            os.close(self.image_fd)
+            raise
+        # Share the original lock and recovery record across preview/stable transitions.
+        scope = (image.name, 'stable', info['edition'], info['key_sha256'])
+        token = hashlib.sha256(os.fsencode('\0'.join(scope))).hexdigest()[:20]
+        self.folder = self.parent / ('.disklens-update-' + token)
+        self.pending = self.folder / 'pending'
+        self.state_file = self.folder / 'state.json'
+        self.folder_fd = None
+        self.release = None
+        self.current = order(info['version'], info['revision'])
+
+    def reserve(self):
+        if self.folder_fd is None:
+            self.folder.mkdir(mode=0o700, exist_ok=True)
+            st = self.folder.lstat()
+            require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
+                    and st.st_dev == self.parent_stat.st_dev, 'manual')
+            self.parent_fd = os.open(self.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+            self.folder_fd = os.open(self.folder, os.O_DIRECTORY | os.O_NOFOLLOW)
+            require(os.path.samestat(os.fstat(self.folder_fd), st), 'changed')
+        lock(self.folder_fd, fcntl.LOCK_EX)
+        self.check_dirs()
+        self.check_original()
+        self.state = {}
+        if self.state_file.exists() or self.state_file.is_symlink():
+            saved = self.state_file.lstat()
+            require(stat.S_ISREG(saved.st_mode) and saved.st_uid == os.getuid() and saved.st_nlink == 1
+                    and not saved.st_mode & 0o077 and saved.st_size <= 4096, 'changed')
+            state = json.loads(self.state_file.read_text(), object_pairs_hook=unique)
+            require(type(state) is dict, 'changed')
+            self.state = state
+        if 'trial' in self.state:
+            # Reaching a new primary GUI proves this installation opened after
+            # an interrupted exchange. Reconcile only the recorded pair.
+            trial = self.state['trial']
+            require(type(trial) is list and len(trial) == 2, 'changed')
+            regular(self.pending)
+            actual = [digest(self.image), digest(self.pending)]
+            require(actual in (trial, trial[::-1]), 'changed')
+            del self.state['trial']
+            self.save()
+
+    def check_original(self):
+        actual = regular(self.image)
+        require(os.path.samestat(self.original, actual)
+                and self.original.st_ctime_ns == actual.st_ctime_ns
+                and self.original.st_size == actual.st_size, 'changed')
+
+    def check_dirs(self):
+        require(os.path.samestat(self.parent_stat, self.parent.lstat())
+                and os.path.samestat(self.parent_stat, os.fstat(self.parent_fd))
+                and os.path.samestat(self.folder.lstat(), os.fstat(self.folder_fd))
+                and self.image.resolve(strict=True) == self.image, 'changed')
+        require(not self.parent.stat().st_mode & 0o022 and not self.folder.stat().st_mode & 0o077
+                and os.access(self.parent, os.W_OK | os.X_OK), 'manual')
+
+    def save(self):
+        with tempfile.NamedTemporaryFile(dir=self.folder, delete=False) as out:
+            out.write(json.dumps(self.state).encode())
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(out.name, self.state_file)
+        os.fsync(self.folder_fd)
+
+    def check(self, progress, *, include_prereleases=False):
+        self.release = None
+        self.check_original()
+        item, raw, sig = latest(self.key, self.info['edition'],
+                                include_prereleases=include_prereleases, current=self.current)
+        require(item.source_tag is None or include_prereleases, 'channel')
+        if item.number <= self.current:
+            return None
+        # Current and offline checks leave no hidden files at the install path.
+        self.reserve()
+        require(self.state.get('failed') != item.digest, 'failed')
+        self.remember(item)
+        self.save()
+        self.old_hash = digest(self.image)
+        if self.pending.exists() or self.pending.is_symlink():
+            regular(self.pending)
+        if not self.pending.exists() or digest(self.pending) != item.digest:
+            self.stage(item, progress)
+        self.raw, self.sig = raw, sig
+        self.validate(item)
+        try:
+            probe = subprocess.run(command(self.pending, '--version'), capture_output=True,
+                                   stdin=subprocess.DEVNULL, env=clean_env(), timeout=25)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise UpdateError('incompatible') from exc
+        require(probe.returncode == 0 and probe.stdout.strip() == f'DiskLens {item.version}'.encode(), 'incompatible')
+        self.release = item
+        return item
+
+    def remember(self, item):
+        """A deferred preview must not block an intervening stable upgrade."""
+        current = [*item.number, item.digest]
+        record = 'highest_preview' if item.source_tag is not None else 'highest'
+        for name in ('highest', 'highest_preview'):
+            if name not in self.state:
+                continue
+            previous = self.state[name]
+            require(type(previous) is list and len(previous) == len(current)
+                    and all(type(n) is int for n in previous[:-1]), 'changed')
+            if current[:-1] == previous[:-1]:
+                require(current == previous, 'downgrade')
+            elif name == 'highest' or record == 'highest_preview':
+                require(current[:-1] > previous[:-1], 'downgrade')
+        self.state[record] = current
+
+    def stage(self, item, progress):
+        # Fixed scratch name inside an exclusively locked, owner-only directory.
+        # Reclaim an interrupted download before measuring the available space.
+        scratch = self.folder / 'partial'
+        scratch.unlink(missing_ok=True)
+        require(shutil.disk_usage(self.folder).free > item.size + 1024 * 1024, 'space')
+        try:
+            with scratch.open('xb') as out:
+                download(item, out, progress)
+                out.flush()
+                os.fchmod(out.fileno(), 0o700)
+                os.fsync(out.fileno())
+            self.check_dirs()
+            os.replace(scratch, self.pending)
+            os.fsync(self.folder_fd)
+        finally:
+            scratch.unlink(missing_ok=True)
+
+    def validate(self, item):
+        require(item and authenticate(self.raw, self.sig, self.key, self.info['edition'],
+                                      source_tag=item.source_tag, allow_preview=item.source_tag is not None) == item,
+                'signature')
+        self.check_dirs()
+        self.check_original()
+        require(digest(self.image) == self.old_hash, 'changed')
+        expected = dict(self.info, version=item.version, revision=item.revision, channel=channel_for(item.version))
+        require(regular(self.pending).st_size == item.size and digest(self.pending) == item.digest,
+                'corrupt')
+        require(matches(self.pending, expected), 'incompatible')
+
+    def discard_preview(self, item):
+        # A pending name may also hold rollback data. Only remove a known
+        # deferred preview from this check while we own the staging lock.
+        if self.folder_fd is None or item.source_tag is None or 'trial' in self.state:
+            return
+        self.check_dirs()
+        self.check_original()
+        if regular(self.pending).st_size == item.size and digest(self.pending) == item.digest:
+            os.unlink('pending', dir_fd=self.folder_fd)
+            os.fsync(self.folder_fd)
+
+    def prepare(self):
+        try:
+            lock(self.image_fd, fcntl.LOCK_EX)
+            self.validate(self.release)
+            require(shutil.disk_usage(self.folder).free > 1024 * 1024, 'space')
+            # Write-ahead record. Its presence alone never authorizes a swap.
+            self.state['trial'] = [self.old_hash, self.release.digest]
+            self.save()
+            os.fsync(self.parent_fd)
+        except Exception:
+            # A failed upgrade from a shared flock can lose the original lock.
+            # Rejoin ordinary launches when installation is cancelled.
+            lock(self.image_fd, fcntl.LOCK_SH)
+            raise
+
+    def swap(self):
+        self.validate(self.release)
+        exchange(self.parent_fd, self.image.name, self.folder_fd)
+        try:
+            self.sync()
+        except OSError:
+            # The rename succeeded but the directory write did not. We have
+            # not tried to start this build, so a later retry is still safe.
+            self.restore(quarantine=False)
+            raise
+
+    def sync(self):
+        os.fsync(self.parent_fd)
+        os.fsync(self.folder_fd)
+
+    def restore(self, *, quarantine=True):
+        self.check_dirs()
+        require(os.path.samestat(self.original, regular(self.pending))
+                and digest(self.pending) == self.old_hash, 'changed')
+        regular(self.image)
+        with self.image.open('rb') as unsuccessful:
+            lock(unsuccessful.fileno(), fcntl.LOCK_EX)
+            require(digest(self.image) == self.release.digest, 'changed')
+            exchange(self.parent_fd, self.image.name, self.folder_fd)
+        self.sync()
+        if quarantine:
+            self.state['failed'] = self.release.digest
+        self.finish()
+
+    def finish(self):
+        self.state.pop('trial', None)
+        self.save()

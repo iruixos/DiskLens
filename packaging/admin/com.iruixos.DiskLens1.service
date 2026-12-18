@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=com.iruixos.DiskLens1
+Exec=/usr/libexec/disklens-scan
+SystemdService=disklens-scan.service
+User=root

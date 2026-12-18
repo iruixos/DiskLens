@@ -1,0 +1,19 @@
+# Local prebuilt files are staged by packaging/admin/build.py.
+pkgname=disklens-admin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Optional read-only administrator scanner for DiskLens'
+arch=('x86_64')
+license=('MIT')
+url='https://iruixos.com'
+depends=('glibc' 'gcc-libs' 'libseccomp' 'systemd-libs' 'polkit' 'dbus')
+options=('!strip' '!debug')
+package() {
+    install -Dm755 "$startdir/disklens-scan" "$pkgdir/usr/libexec/disklens-scan"
+    install -Dm644 "$startdir/admin-version" "$pkgdir/usr/share/disklens/admin-version"
+    install -Dm644 "$startdir/LICENSE" "$pkgdir/usr/share/licenses/disklens-admin/LICENSE"
+    install -Dm644 "$startdir/disklens-scan.service" "$pkgdir/usr/lib/systemd/system/disklens-scan.service"
+    install -Dm644 "$startdir/com.iruixos.DiskLens1.service" "$pkgdir/usr/share/dbus-1/system-services/com.iruixos.DiskLens1.service"
+    install -Dm644 "$startdir/com.iruixos.DiskLens1.conf" "$pkgdir/usr/share/dbus-1/system.d/com.iruixos.DiskLens1.conf"
+    install -Dm644 "$startdir/com.iruixos.disklens.policy" "$pkgdir/usr/share/polkit-1/actions/com.iruixos.disklens.policy"
+}

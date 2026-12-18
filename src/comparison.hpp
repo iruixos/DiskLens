@@ -1,0 +1,76 @@
+#pragma once
+#include "scanner.hpp"
+#include <optional>
+
+namespace lens {
+// Two consecutive completed scans, one result view. The previous side
+// keeps raw component names and measurements only, never a second index.
+class Comparison {
+public:
+    enum State {First, Pending, Ready, TargetChanged, OptionsChanged, ModeChanged,
+                MountsChanged, Incomplete, TooLarge, Unavailable};
+    enum Filter {Changes, Growth, Reduction, Unchanged};
+    struct Context {
+        bool admin=false,external=false;
+        unsigned unknown=0;
+    };
+    struct Row {
+        Id before=none,now=none;
+        bool operator==(const Row &) const=default;
+    };
+    struct Values {
+        uint64_t before,now;
+        uint64_t magnitude() const {return now>=before?now-before:before-now;}
+    };
+    struct Group {
+        std::vector<Row> rows;
+        std::vector<Id> growing,shrinking;
+        Id changed=0;
+        bool missingLengths=false;
+        Id count(Filter filter) const;
+        Row at(Filter filter,Id position) const;
+    };
+    State state=First;
+    int64_t previousTime=0,currentTime=0;
+    bool partial=false,condensed=false,uncertainSnapshots=false,aliases=false;
+    bool snapshots=false,apparent=false;
+    // The budget is for the current run. The caller reserves the returned
+    // amount before a local walk. A remote helper keeps its own limits.
+    uint64_t capture(const Report &,Context,Progress &,std::stop_token);
+    void compare(const Report &,Context,Progress &,std::stop_token);
+    const Group &group(bool history,bool files,SizeMetric metric) const {
+        return groups[index(history,files,metric)];
+    }
+    Values values(const Report &,Row,SizeMetric) const;
+    std::optional<Values> totals(bool history,SizeMetric) const;
+    const char *name(const Report &,Row) const;
+    std::string path(const Report &,Row) const;
+    uint64_t memory() const;
+private:
+    static unsigned index(bool history,bool files,SizeMetric metric) {
+        return 4*history+2*files+(metric==SizeMetric::Apparent);
+    }
+    struct Previous {
+        uint64_t bytes,apparent;
+        Id parent,offset,volume;
+        uint16_t flags;
+    };
+    struct Mount {
+        MountRef ref;
+        bool external,alias;
+    };
+    using Summary=std::array<std::array<uint64_t,2>,2>;
+    Summary earlier{},latest{};
+    std::array<Group,8> groups;
+    std::vector<Previous> old;
+    std::vector<char> names;
+    std::vector<Mount> mounts;
+    Context prior;
+    std::string folder;
+    bool targeted=false;
+    uint64_t budget=0;
+    void discard(State);
+    void observe(const Report &,Context,Summary &);
+    void build(const Report &,Context,Pacer &);
+};
+}

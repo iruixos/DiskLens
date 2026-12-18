@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH DISKLENS_UPDATE_FD DISKLENS_APPIMAGE_EXTRACTED
+case "${here##*/}" in
+    appimage_extracted_*) export DISKLENS_APPIMAGE_EXTRACTED=1 ;;
+esac
+if [ "${APPIMAGE_EXTRACT_AND_RUN+x}" = x ]; then
+    export DISKLENS_APPIMAGE_EXTRACTED=1
+fi
+
+# Keep diagnostics independent of the network, Python, a desktop and update settings.
+if [ "$#" = 1 ] && [ "$1" = --update-info ]; then
+    cat "$here/usr/updates/build.json"
+    exit 0
+fi
+case "$#:${1:-}" in
+    0:|1:--choose-target|1:--progress=circular|1:--progress=classic|1:--progress=pyramid|1:--progress=disk-stack|1:--system-scale)
+        if [ -n "${APPIMAGE:-}" ] && [ -n "${APPDIR:-}" ] &&
+           [ -x /usr/bin/openssl ] && [ -x /usr/bin/python3 ] &&
+           /usr/bin/python3 -ISB -c 'import sys, ssl, ctypes; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
+            exec /usr/bin/python3 -ISB "$here/usr/updates/supervisor.py" "$@"
+        fi ;;
+esac
+
+# Only the desktop loads the bundled Qt libraries. A missing updater dependency
+# must never prevent a native or read-only installation from scanning.
+unset DISKLENS_UPDATE_ACK DISKLENS_UPDATE_RESULT
+export LD_LIBRARY_PATH="$here/usr/lib"
+exec "$here/usr/bin/disklens" "$@"

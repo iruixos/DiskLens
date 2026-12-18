@@ -1,0 +1,366 @@
+"""AppImage entry point. The desktop never receives signing credentials or file operations."""
+from __future__ import annotations
+
+from contextlib import contextmanager, nullcontext
+import fcntl
+import json
+import os
+from pathlib import Path
+import select
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+HERE = Path(__file__).resolve().parent
+APPDIR = HERE.parents[1]
+GUI = APPDIR / 'usr/bin/disklens'
+KEY = HERE / 'public.pem'
+EXIT_UPDATE = 42
+
+# Run under Python -I so imports cannot come from the working directory.
+sys.path.insert(0, str(HERE))
+from installation import Installation, clean_env, command, digest, regular
+from releases import UpdateError, require, unique
+
+DEFAULTS = dict(automatic=False, interval=6, include_prereleases=False)
+
+
+def valid_choices(value):
+    return (type(value) is dict and value.keys() == DEFAULTS.keys()
+            and type(value['automatic']) is bool and type(value['include_prereleases']) is bool
+            and type(value['interval']) is int and value['interval'] in (0, 1, 6, 12, 24))
+
+
+def config_path():
+    root = Path(os.getenv('XDG_CONFIG_HOME', ''))
+    if not root.is_absolute():
+        root = Path(os.getenv('HOME', '')) / '.config'
+    require(root.is_absolute(), 'preferences')
+    return root / 'iruixos-disklens-updates.json'
+
+
+def check_config(root):
+    mode = root.lstat()
+    require(stat.S_ISDIR(mode.st_mode) and mode.st_uid == os.getuid() and not mode.st_mode & 0o022, 'preferences')
+
+
+def config_file(path):
+    mode = path.lstat()
+    require(stat.S_ISREG(mode.st_mode) and mode.st_uid == os.getuid() and mode.st_nlink == 1
+            and not mode.st_mode & 0o077 and mode.st_size <= 1024, 'preferences')
+
+
+def load_choices():
+    """Never enroll on a missing, unsafe or malformed file. Visiting the dialog is read-only."""
+    try:
+        path = config_path()
+        check_config(path.parent)
+        config_file(path)
+        value = json.loads(path.read_bytes(), object_pairs_hook=unique)
+        require(valid_choices(value))
+        return value, False
+    except FileNotFoundError:
+        return DEFAULTS.copy(), True
+    except (OSError, UpdateError, ValueError, RecursionError):
+        return DEFAULTS.copy(), False
+
+
+@contextmanager
+def locked_profile():
+    path = config_path()
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    check_config(path.parent)
+    # The profile is replaced by rename. Lock a stable sibling across the
+    # read, merge and replace, independent of the AppImage's own directory.
+    fd = os.open(path.with_suffix('.lock'), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        mode = os.fstat(fd)
+        require(stat.S_ISREG(mode.st_mode) and mode.st_uid == os.getuid()
+                and mode.st_nlink == 1 and not mode.st_mode & 0o077, 'preferences')
+        deadline = time.monotonic() + 1
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                require(time.monotonic() < deadline, 'preferences')
+                time.sleep(0.01)
+        yield path
+    finally:
+        os.close(fd)
+
+
+def save_choices(value, previous=None, *, initial=False):
+    """Merge edits against the latest profile shared by all copies of the app."""
+    require(valid_choices(value) and (previous is None or valid_choices(previous)))
+    with locked_profile() as path:
+        try:
+            config_file(path)
+        except FileNotFoundError:
+            pass
+        if previous is not None:
+            current, _ = load_choices()
+            # Manual only is an explicit decision even when it's also the
+            # default shown in a second, still-open first-launch dialog.
+            value = {k: value[k] if value[k] != previous[k] or (initial and k == 'automatic')
+                     else current[k] for k in current}
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+            try:
+                out.write((json.dumps(value, sort_keys=True) + '\n').encode())
+                out.flush()
+                os.fsync(out.fileno())
+                os.replace(out.name, path)
+            finally:
+                Path(out.name).unlink(missing_ok=True)
+        return value
+
+
+def acknowledge(info):
+    raw = os.environ.pop('DISKLENS_UPDATE_ACK', '')
+    if not raw.isdecimal() or len(raw) > 8 or int(raw) < 3:
+        return
+    fd = int(raw)
+    try:
+        if stat.S_ISFIFO(os.fstat(fd).st_mode):
+            try:
+                os.write(fd, f"{info['version']} {info['revision']}\n".encode())
+                return True
+            finally:
+                os.close(fd)
+    except OSError:
+        pass
+
+
+def launch(install, result):
+    """Reopen on Ready to scan and wait for a matching GUI startup message."""
+    env = clean_env()
+    env['DISKLENS_UPDATE_RESULT'] = result
+    read, write = os.pipe()
+    try:
+        env['DISKLENS_UPDATE_ACK'] = str(write)
+        try:
+            proc = subprocess.Popen(command(install.image), cwd=install.parent, env=env, pass_fds=(write,),
+                                    stdin=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            return 'failed'
+        finally:
+            os.close(write)
+        expected = install.release if result == 'updated' else None
+        ready = (f"{expected.version} {expected.revision}\n" if expected else
+                 f"{install.info['version']} {install.info['revision']}\n").encode()
+        if select.select([read], [], [], 40)[0] and os.read(read, 128) == ready:
+            return 'started'
+        try:
+            proc.wait(timeout=2)
+            return 'failed'
+        except subprocess.TimeoutExpired:
+            # A slow application may be waiting for a desktop or a user dialog.
+            # Never start a second copy or overwrite an image with a live GUI.
+            return 'waiting'
+    finally:
+        os.close(read)
+
+
+def restart(install):
+    try:
+        # Another window may have opted out while this desktop was closing.
+        # Serialize a preview exchange with that choice across install paths.
+        preview = install.release.source_tag is not None
+        with locked_profile() if preview else nullcontext():
+            if preview and not load_choices()[0]['include_prereleases']:
+                install.check_dirs()
+                install.check_original()
+                install.finish()  # No exchange took place. End the prepared trial.
+                install.discard_preview(install.release)
+                raise UpdateError('channel')
+            install.swap()
+        status = launch(install, 'updated')
+        if status == 'started':
+            try:
+                install.finish()
+            except OSError:
+                # The GUI already acknowledged this exact version. Leave the
+                # recorded pair for reconciliation on the next update check.
+                print('DiskLens started but could not finalize its update record.', file=sys.stderr)
+        elif status == 'failed':
+            install.restore()
+            # The restored file is again the original, currently locked inode.
+            os.close(install.image_fd)
+            return int(launch(install, 'restored') == 'failed')
+        return 0
+    except (OSError, UpdateError, ValueError) as error:
+        print(f'DiskLens could not complete the update ({error}).', file=sys.stderr)
+        # Reopen only the positively identified original. A sync error can
+        # happen after exchange, so do not assume which name it occupies.
+        try:
+            install.check_dirs()
+            if (os.path.samestat(install.original, regular(install.image))
+                    and digest(install.image) == install.old_hash):
+                os.close(install.image_fd)
+                return int(launch(install, 'unchanged') == 'failed')
+        except (OSError, UpdateError):
+            pass
+        return 1
+
+
+class PreferencesChanged(Exception):
+    """Stop a transfer after the desktop has been sent the new preferences."""
+
+
+class Session:
+    def __init__(self, channel, install, info):
+        self.channel = channel
+        self.install = install
+        self.info = info
+        self.confirmed = None
+        self.choices = DEFAULTS.copy()
+
+    def send(self, kind, **data):
+        os.write(self.channel[1], (json.dumps(dict(type=kind, **data)) + '\n').encode())
+
+    def progress(self, received, total):
+        if self.preferences_changed():
+            raise PreferencesChanged
+        self.send('progress', received=received, total=total)
+
+    def invalidate(self, choices):
+        item = self.install.release
+        self.install.release = None
+        if item and item.source_tag is not None and not choices['include_prereleases']:
+            try:
+                self.install.discard_preview(item)
+            except (OSError, UpdateError):
+                # The choice still applies if a moved or changed cache cannot be removed.
+                pass
+
+    def preferences_changed(self):
+        latest, _ = load_choices()
+        if latest == self.choices:
+            return False
+        self.choices = latest
+        self.invalidate(latest)
+        self.send('preferences_changed', preferences=latest)
+        return True
+
+    def serve(self):
+        try:
+            with os.fdopen(self.channel[0], 'rb') as stream:
+                started = False
+                while line := stream.readline(4097):
+                    if len(line) > 4096 or not line.endswith(b'\n'):
+                        break
+                    msg = json.loads(line, object_pairs_hook=unique)
+                    if not isinstance(msg, dict):
+                        break
+                    kind = msg.get('type')
+                    if not started:
+                        if (set(msg) != {'type', 'version', 'revision'}
+                                or kind != 'started' or msg.get('version') != self.info['version']
+                                or type(msg.get('revision')) is not int or msg['revision'] != self.info['revision']):
+                            break
+                        started = True
+                        restarted = acknowledge(self.info)
+                        self.choices, first = load_choices() if self.install else (DEFAULTS.copy(), False)
+                        self.send('hello', supported=self.install is not None, revision=self.info['revision'],
+                                  preferences=self.choices, first=first,
+                                  result=os.environ.get('DISKLENS_UPDATE_RESULT', '') if restarted else '')
+                        continue
+                    try:
+                        require(self.install, 'manual')
+                        if (kind == 'preferences' or (first and kind == 'initial_preferences')) and set(msg) == {'type', 'preferences'}:
+                            value = msg.get('preferences')
+                            try:
+                                value = save_choices(value, self.choices, initial=kind == 'initial_preferences')
+                            except (OSError, ValueError, UpdateError):
+                                self.send('preferences_error')
+                                continue
+                            if self.choices['include_prereleases'] != value['include_prereleases']:
+                                self.invalidate(value)
+                            self.choices = value
+                            first = False
+                            self.send('saved', preferences=value)
+                        elif kind == 'check' and set(msg) == {'type', 'automatic'}:
+                            # A second copy may have disabled an automatic check.
+                            if self.preferences_changed():
+                                continue
+                            require(type(msg.get('automatic')) is bool
+                                    and (not msg['automatic'] or self.choices['automatic']), 'preferences')
+                            previews = self.choices['include_prereleases']
+                            self.send('checking')
+                            release = self.install.check(self.progress, include_prereleases=previews)
+                            if self.preferences_changed():
+                                continue
+                            if release:
+                                self.send('ready', version=release.version, revision=release.revision,
+                                          prerelease=release.source_tag is not None, id=release.digest)
+                            else:
+                                self.send('current')
+                        elif kind == 'install':
+                            if self.preferences_changed():
+                                continue
+                            item = self.install.release
+                            require(item and set(msg) == {'type', 'id'} and msg.get('id') == item.digest, 'changed')
+                            require(item.source_tag is None or load_choices()[0]['include_prereleases'], 'channel')
+                            self.install.prepare()
+                            self.confirmed = time.monotonic()
+                            self.send('quit', id=item.digest)
+                            return
+                        else:
+                            self.send('error', code='invalid')
+                    except PreferencesChanged:
+                        continue
+                    except UpdateError as exc:
+                        self.send('error', code=str(exc))
+                    except (ValueError, OSError, TypeError, RecursionError) as exc:
+                        print(f'DiskLens update error ({type(exc).__name__}).', file=sys.stderr)
+                        self.send('error', code='storage')
+        except (ValueError, UpdateError, OSError, RecursionError):
+            pass
+        finally:
+            os.close(self.channel[1])
+
+
+def main():
+    os.umask(0o077)
+    info = json.loads((HERE / 'build.json').read_bytes())
+    install = None
+    try:
+        require(Path(os.environ['APPDIR']).resolve() == APPDIR, 'manual')
+        require(APPDIR.name.startswith(('.mount_', 'appimage_extracted_')), 'manual')
+        install = Installation(Path(os.environ['APPIMAGE']), info, KEY)
+    except UpdateError as exc:
+        # An exclusive image lock spans the old GUI's shutdown and exchange.
+        # Don't race that handoff by starting another primary in the middle.
+        if str(exc) == 'busy':
+            return 0
+    except (KeyError, ValueError, OSError):
+        pass  # Use manual updates for read-only installations.
+    from_gui, send = os.pipe()
+    receive, to_gui = os.pipe()
+    session = Session((from_gui, to_gui), install, info)
+    env = dict(os.environ, DISKLENS_UPDATE_FD=f'{receive},{send}', LD_LIBRARY_PATH=str(APPDIR / 'usr/lib'))
+    for name in ('DISKLENS_UPDATE_ACK', 'DISKLENS_UPDATE_RESULT'):
+        env.pop(name, None)
+    proc = subprocess.Popen([GUI, *sys.argv[1:]], env=env, pass_fds=(receive, send))
+    os.close(receive)
+    os.close(send)
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda number, frame: proc.send_signal(number))
+    # Network waits cannot hold a normal quit open. Only the installer handshake
+    # can request a swap, and the child must also return the reserved exit code.
+    worker = threading.Thread(target=session.serve, daemon=True)
+    worker.start()
+    result = proc.wait()
+    if (result == EXIT_UPDATE and session.confirmed is not None
+            and time.monotonic() - session.confirmed < 60):
+        worker.join(timeout=1)
+        return restart(install)
+    return result if result >= 0 else 128 - result
+
+
+if __name__ == '__main__':
+    sys.exit(main())

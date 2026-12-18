@@ -1,0 +1,320 @@
+#include "header.hpp"
+#include "theme.hpp"
+#include "widgets.hpp"
+#include <QFile>
+#include <QFontInfo>
+#include <QPainter>
+#include <QPainterPath>
+#include <QSvgRenderer>
+#include <algorithm>
+#include <cmath>
+
+namespace lens {
+namespace {
+// Keep the original paths and packaging artwork. Only recolour the embedded
+// SVG stop and fill values when rasterising a non-default theme.
+QByteArray artwork(const QString &path,Theme id) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    auto svg=file.readAll();
+    if (id==Theme::Dark) return svg;
+    const auto &c=theme::palette(id);
+    auto tint=[&](const char *value,QColor ink){svg.replace(value,ink.name().toLatin1());};
+    tint("#f527a5",c.accent);
+    tint("#fb4a79",c.middle);
+    tint("#ff923e",c.end);
+    const bool light=id==Theme::Light;
+    tint("#ff3cac",light?QColor("#f32886"):c.accent);
+    tint("#ff617f",light?QColor("#f75d71"):c.middle);
+    tint("#ff994a",light?QColor("#ff9650"):c.end);
+    tint("#ffcc8c",light?QColor("#ffcc8c"):c.folder);
+    tint("#201520",light?c.ink:c.page);
+    tint("#43182e",light?c.ink:c.selection);
+    tint("#291927",light?c.ink:c.panel);
+    tint("#ff9db2",light?QColor("#ffc5dc"):c.link);
+    return svg;
+}
+
+QColor alpha(QColor color,int opacity) {
+    color.setAlpha(opacity);
+    return color;
+}
+
+void spark(QPainter &p,QPointF point,QColor color,double size) {
+    QRadialGradient glow(point,size);
+    glow.setColorAt(0,color);
+    glow.setColorAt(1,alpha(color,0));
+    p.setPen(Qt::NoPen);
+    p.setBrush(glow);
+    p.drawEllipse(point,size,size);
+    p.setBrush(color.lighter(145));
+    const double half=size*.21;
+    p.drawRoundedRect(QRectF(point.x()-half,point.y()-half,half*2,half*2),1,1);
+}
+
+// Draw in a 160-unit high coordinate system centred on the lens. The same
+// art is cropped into the radio buttons on the Appearance page.
+void circuits(QPainter &p,qreal left,QColor start,QColor middle,QColor end,bool terminal) {
+    for (int row=-6;row<=6;++row) {
+        for (int col=int(left/16);col<16;++col) {
+            const int seed=std::abs((row+13)*1327+col*437+(row+11)*col*37);
+            const double x=col*16+(terminal?0:row*3);
+            const double opacity=std::clamp((x-left)/190.,0.,1.)*std::clamp((std::abs(x)-46)/150.,0.,1.);
+            if (opacity<.02 || seed%7==0) continue;
+            const double y=row*13+(terminal?0:8*std::sin(x/115.+row*.3));
+            auto tile=theme::mix(start,end,std::clamp((x+500)/740,0.,1.));
+            if (terminal) {
+                for (int bit=0;bit<3;++bit)
+                    if ((seed>>(bit+1))&1) p.fillRect(QRectF(x+4*bit,y-4,2,8),alpha(tile,opacity*(38+seed%54)));
+            } else p.fillRect(QRectF(x,y-6,13,10),alpha(tile,opacity*(16+(seed%9)*4)));
+        }
+    }
+    for (int row=-5;row<=5;++row) {
+        const double bend=-140-std::abs(row)*48;
+        QPainterPath trace;
+        trace.moveTo(left,15*row);
+        trace.lineTo(bend-110,15*row);
+        trace.lineTo(bend-60,8*row);
+        trace.lineTo(105,8*row);
+        trace.lineTo(166,16*row);
+        trace.lineTo(240,16*row);
+        QLinearGradient light(left,0,235,0);
+        light.setColorAt(0,alpha(start,0));
+        light.setColorAt(.35,start);
+        light.setColorAt(.74,middle);
+        light.setColorAt(1,end);
+        p.setOpacity(row%3?.29:.72);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(light,row%3?1.:1.6));
+        p.drawPath(trace);
+        p.setOpacity(1.);
+        for (qreal pos : {.21+.035*((row+7)*3%7),.55+.024*((row+4)*2%5),.91+.016*(row%4)}) {
+            auto point=trace.pointAtPercent(pos);
+            spark(p,point,point.x()<-340?start:point.x()<0?middle:end,terminal?9:13);
+        }
+    }
+}
+
+void peaks(QPainter &p,qreal left,const Palette &c) {
+    for (int layer=0;layer<3;++layer) {
+        const int span=layer==0?165:layer==1?216:142;
+        for (int i=std::floor(left/span)-1;i<3;++i) {
+            const double x=i*span+layer*71;
+            const double y=-54+layer*40+std::cos(i*12.43+layer)*23;
+            const QPointF peak(x,y),a(x-span,85),b(x+span*1.2,85),base(x+33,85);
+            const auto ice=layer==0?c.end:layer==1?c.middle:c.accent;
+            p.setPen(Qt::NoPen);
+            p.setBrush(theme::mix(c.page,ice,.29-.05*layer));
+            p.drawPolygon(QPolygonF{a,peak,base});
+            p.setBrush(theme::mix(c.page,c.accent,.24-.06*layer));
+            p.drawPolygon(QPolygonF{base,peak,b});
+            p.setPen(QPen(alpha(ice,155),1.2));
+            p.drawPolyline(QPolygonF{a,peak,b});
+            p.setPen(QPen(alpha(ice,70),1));
+            p.drawLine(peak,base);
+            p.drawLine(peak,QPointF(x+span*.66,85));
+            spark(p,peak,c.folder,6);
+        }
+    }
+}
+
+void corona(QPainter &p,qreal left,const Palette &c) {
+    p.setPen(Qt::NoPen);
+    for (int i=0;i<145;++i) {
+        const double angle=i*2.4;
+        const double far=146+(i*169)%int(300-left);
+        QLinearGradient ray(0,0,far,0);
+        ray.setColorAt(0,c.end);
+        ray.setColorAt(1,alpha(c.accent,0));
+        p.save();
+        p.rotate(angle);
+        p.setOpacity(.12+(i%7)*.018);
+        p.setBrush(ray);
+        p.drawPolygon(QPolygonF{{40,-3.},{far,0},{40,4.}});
+        p.restore();
+    }
+    for (int i=0;i<17;++i) {
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(alpha(c.middle,132-i*6),1.4));
+        p.drawEllipse(QPointF(0,0),85.+i*i*1.15,85.+i*i*.33);
+    }
+    for (int i=0;i<120;++i)
+        spark(p,{230.-std::fmod(i*371.,230-left),std::sin(i*37.4)*76},i%3?c.end:c.accent,1.5+(i%7)*.72);
+}
+
+void ribbons(QPainter &p,qreal left,const Palette &c,bool light) {
+    p.setBrush(Qt::NoBrush);
+    for (int i=0;i<41;++i) {
+        const double t=i/40.;
+        const double x=std::max(left,-950.);
+        QPainterPath curve;
+        curve.moveTo(x,-60+t*115);
+        curve.cubicTo(x*.75,-110+300*t,x*.41,152-340*t,-102,-45+110*t);
+        curve.cubicTo(-32,-90+204*t,106,80-158*t,245,-72+138*t);
+        auto ink=theme::mix(c.accent,c.end,t);
+        QLinearGradient band(x,0,245,0);
+        band.setColorAt(0,alpha(ink,0));
+        band.setColorAt(.43,alpha(ink,i%10?(light?50:84):205));
+        band.setColorAt(.76,alpha(c.middle,light?39:76));
+        band.setColorAt(1,alpha(ink,137));
+        p.setPen(QPen(band,i%10?1.1:2.));
+        p.drawPath(curve);
+    }
+    if (!light) for (int i=0;i<86;++i)
+        spark(p,{222.-std::fmod(i*291.+i*i*7.3,222-left),std::sin(i*46.3)*73},i%5?c.snapshot:c.ink,1.6+i%5);
+}
+
+void landscape(QPainter &p,QSize size,Theme id,int reserved,bool admin) {
+    const auto &c=theme::palette(id);
+    const auto w=size.width(),h=size.height();
+    const bool contrast=id==Theme::Contrast;
+    const auto start=admin?c.gold:c.accent, middle=admin?c.gold:c.middle, end=admin?c.gold:c.end;
+    const auto ground=theme::mix(c.page,middle,contrast?0:id==Theme::Terminal?.055:.16);
+    QLinearGradient bg(0,h,w,0);
+    bg.setColorAt(0,c.page);
+    bg.setColorAt(.28,theme::mix(c.page,ground,.17));
+    bg.setColorAt(1,ground);
+    p.fillRect(0,0,w,h,bg);
+
+    p.save();
+    p.setClipRect(reserved,0,w-reserved,h,Qt::IntersectClip);
+    const qreal unit=h/160.;
+    p.translate(w-h*1.39,h*.5);
+    p.scale(unit,unit);
+    const auto left=std::min(-95.,(reserved-w)/unit+222);
+    if (!contrast) {
+        QRadialGradient halo(0,0,215);
+        halo.setColorAt(0,alpha(end,id==Theme::Light?35:94));
+        halo.setColorAt(1,alpha(middle,0));
+        p.fillRect(QRectF(-220,-85,440,170),halo);
+    }
+    switch (id) {
+    case Theme::Glacier: peaks(p,left,c);break;
+    case Theme::Solar: corona(p,left,c);break;
+    case Theme::Light:
+    case Theme::Ultraviolet: ribbons(p,left,c,id==Theme::Light);break;
+    case Theme::Terminal:
+    case Theme::Dark: circuits(p,left,start,middle,end,id==Theme::Terminal);break;
+    default:break;
+    }
+    p.setBrush(Qt::NoBrush);
+    for (int radius : {77,85,116,164}) {
+        if (contrast && (radius==85 || radius==164)) continue;
+        p.setPen(QPen(alpha(end,contrast?255:105),contrast?2.:1.));
+        p.drawEllipse(QPointF(),radius,radius);
+    }
+    p.setPen(QPen(end,2));
+    p.drawArc(QRectF(-77,-77,154,154),-20*16,60*16);
+    p.drawArc(QRectF(-77,-77,154,154),144*16,73*16);
+    QSvgRenderer disk(artwork(":/disklens.svg",id));
+    disk.render(&p,QRectF(-63,-63,126,126));
+    p.restore();
+    if (reserved) {
+        const auto width=std::min((w-reserved)*.48,290.);
+        QLinearGradient fade(reserved,0,reserved+width,0);
+        fade.setColorAt(0,theme::mix(c.page,ground,.17));
+        fade.setColorAt(1,alpha(c.page,0));
+        p.fillRect(QRectF(reserved,0,width,h),fade);
+    }
+}
+
+QPixmap canvas(QSize size,qreal scale) {
+    QPixmap pix(size*scale);
+    pix.setDevicePixelRatio(scale);
+    pix.fill(Qt::transparent);
+    return pix;
+}
+}
+
+QPixmap themePreview(Theme id,QSize size,qreal scale) {
+    auto preview=canvas(size,scale);
+    QPainter p(&preview);
+    p.setRenderHint(QPainter::Antialiasing);
+    landscape(p,size,id,0,false);
+    p.end();
+    return preview;
+}
+
+QIcon logo() {
+    QSvgRenderer logo(artwork(":/disklens.svg",theme::current()));
+    QIcon icon;
+    for (int size : {16,24,32,48,64,128,256}) {
+        QPixmap pix(size,size);
+        pix.fill(Qt::transparent);
+        QPainter p(&pix);
+        logo.render(&p);
+        p.end();
+        icon.addPixmap(pix);
+    }
+    return icon;
+}
+
+BrandHeader::BrandHeader() {
+    setObjectName("brandHeader");
+    setAccessibleName("iruixos DiskLens");
+    fit(800);
+}
+void BrandHeader::setAdminBadge(const QString &text) {
+    if (adminBadge==text) return;
+    adminBadge=text;
+    banner={};
+    setAccessibleName(text.isEmpty() ? "iruixos DiskLens" : "iruixos DiskLens  ·  "+text);
+    update();
+}
+void BrandHeader::fit(int height) {
+    setFixedHeight(std::clamp(qRound(88+(height-660)*.28),88,162));
+}
+
+void BrandHeader::renderBanner() {
+    variant=theme::current();
+    banner=canvas(size(),devicePixelRatioF());
+    QPainter p(&banner);
+    p.setRenderHint(QPainter::Antialiasing);
+    const int w=width(),h=height()-3;
+    const bool admin=!adminBadge.isEmpty();
+    landscape(p,{w,h},variant,admin?374:200,admin);
+    QSvgRenderer cube(artwork(":/brand-cube.svg",variant));
+    QSvgRenderer wordmark(artwork(":/brand-wordmark.svg",variant));
+
+    // Shared iruixos lockup, optical offsets and gradient rule.
+    const qreal scale=std::min(1.,h/128.);
+    QFont title(QFontInfo(font()).family());
+    title.setWeight(QFont::Light);
+    title.setPixelSize(qRound(40*scale));
+    p.setFont(title);
+    const qreal top=(h-38*scale-p.fontMetrics().height())/2;
+    cube.render(&p,QRectF(25,top,38*scale,38*scale));
+    wordmark.render(&p,QRectF(25+44*scale,top+3*scale,100*scale,29*scale));
+    p.setPen(colors.ink);
+    p.drawText(QRectF(25,top+38*scale,w-25,p.fontMetrics().height()),Qt::AlignLeft|Qt::AlignVCenter,"DiskLens");
+    if (admin) {
+        const int x=25+p.fontMetrics().horizontalAdvance("DiskLens")+18;
+        const int center=qRound(top+38*scale+p.fontMetrics().height()*.5);
+        QFont badgeFont=font();
+        badgeFont.setPixelSize(13);
+        badgeFont.setWeight(QFont::Bold);
+        badgeFont.setLetterSpacing(QFont::AbsoluteSpacing,.8);
+        p.setFont(badgeFont);
+        const auto text=adminBadge.toUpper();
+        const int width=p.fontMetrics().horizontalAdvance(text)+50;
+        const QRect badge(x,center-16,width,32);
+        const bool light=variant==Theme::Light;
+        const auto label=light?colors.ink:colors.page;
+        p.setPen(QPen(colors.gold,1));
+        p.setBrush(light?QColor("#ffda69"):colors.gold);
+        p.drawRoundedRect(badge,8,8);
+        paintSymbol(p,Symbol::Admin,label,x+11,center-9,18);
+        p.setPen(label);
+        p.drawText(badge.adjusted(36,0,-8,0),Qt::AlignLeft|Qt::AlignVCenter,text);
+        p.fillRect(QRectF(0,h,w,3),colors.gold);
+    } else {
+        p.fillRect(QRectF(0,h,w,3),theme::brand({0,0},{qreal(w),0}));
+    }
+}
+
+void BrandHeader::paintEvent(QPaintEvent *) {
+    if (variant!=theme::current() || banner.size()!=size()*devicePixelRatioF() ||
+        banner.devicePixelRatio()!=devicePixelRatioF()) renderBanner();
+    QPainter(this).drawPixmap(0,0,banner);
+}
+}
