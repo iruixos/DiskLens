@@ -1,10 +1,27 @@
-# iruixos DiskLens
+<p align="center">
+  <img src="assets/disklens.svg" alt="DiskLens icon" width="180" height="180" />
+</p>
 
-**Find out what’s using your disk space and what changed since your last scan.** DiskLens is a read-only desktop app for Linux. Explore a folder, a mounted drive or your whole system. Scan results stay in memory.
+<h1 align="center">DiskLens</h1>
+
+<p align="center">
+  <strong>See what’s using your disk space and what changed since your last scan.</strong>
+</p>
+
+<p align="center">
+  <a href="https://iruixos.com/"><img src="https://img.shields.io/badge/website-iruixos.com-00a884?style=flat-square" alt="Visit iruixos.com" /></a>
+  <a href="https://github.com/iruixos/DiskLens/releases/latest"><img src="https://img.shields.io/github/v/release/iruixos/DiskLens?style=flat-square&amp;color=00a884&amp;display_name=release" alt="Latest DiskLens release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/iruixos/DiskLens?style=flat-square&amp;color=f07832" alt="MIT license" /></a>
+  <a href="https://github.com/iruixos/DiskLens/releases"><img src="https://img.shields.io/github/downloads/iruixos/DiskLens/total?style=flat-square&amp;color=00a884" alt="Total downloads of GitHub release assets" /></a>
+</p>
+
+<p align="center">
+  <img src="docs/storage-map.png" alt="DiskLens storage map with Movies selected. Larger tiles represent items that use more disk space." width="800" />
+</p>
+
+DiskLens is a read-only desktop app for Linux. Explore a folder, a mounted drive or your whole system. Scan results stay in memory.
 
 [Download DiskLens 1.0.0](https://github.com/iruixos/DiskLens/releases/tag/release-1.0.0) · [Quick start](#quick-start) · [Linux compatibility](#linux-compatibility) · [Upgrade](#upgrading-to-100) · [Release notes](CHANGELOG.md#100) · [Build from source](#building-from-source)
-
-![Storage map with Movies selected. Each tile’s area shows its share of the space allocated in the current folder.](docs/storage-map.png)
 
 ## Quick start
 
