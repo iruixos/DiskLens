@@ -1,7 +1,8 @@
 """Discover DiskLens releases on GitHub and verify signed AppImages with OpenSSL."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from concurrent.futures import Future
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
 import hashlib
@@ -12,6 +13,7 @@ import re
 import ssl
 import subprocess
 import tempfile
+import threading
 import time
 from urllib.parse import quote, unquote, urljoin, urlsplit
 from xml.etree import ElementTree
@@ -27,6 +29,7 @@ NAME = 'updates-v1.json'
 ATOM = '{http://www.w3.org/2005/Atom}'
 ATOM_LIMIT = 1024 * 1024
 MAX_ENTRIES = 5
+MAX_PARALLEL = 3
 MAX_CHOICES = 10  # Only an explicit visit to the version picker reads this far.
 PICKER_CACHE_SECONDS = 300
 PICKER_SCAN_SECONDS = 45
@@ -159,24 +162,71 @@ def authenticate(raw, signature, key, edition, *, source_tag=None, allow_preview
     return chosen
 
 
+class CheckConnections:
+    """Reuse HTTPS connections only within a single check and its download."""
+
+    def __init__(self):
+        self.context = ssl.create_default_context()
+        self.lock = threading.Lock()
+        self.idle = {host: [] for host in HOSTS}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        # All metadata workers have joined before selection or an error returns.
+        for connections in self.idle.values():
+            for conn in connections:
+                conn.close()
+
+    def take(self, host):
+        with self.lock:
+            return self.idle[host].pop() if self.idle[host] else None
+
+    def put(self, host, conn):
+        with self.lock:
+            self.idle[host].append(conn)
+
+
+def _get(conn, path):
+    conn.request('GET', path, headers={'User-Agent': 'DiskLens-Updater', 'Accept-Encoding': 'identity'})
+    return conn.getresponse()
+
+
 @contextmanager
-def response(url, maximum, *, exact=False, missing='missing'):
+def response(url, maximum, *, exact=False, missing='missing', connections=None):
     """HTTPS only, with a bounded set of GitHub asset redirects and no ambient credentials."""
     dates = url == DATES_URL
+    # The optional picker API never shares connections with release assets.
+    pool = None if dates else connections
+    context = pool.context if pool else ssl.create_default_context()
     for _ in range(5):
         parsed = urlsplit(url)
         require(parsed.scheme == 'https' and (dates or parsed.netloc in HOSTS) and not parsed.fragment, 'redirect')
         path = parsed.path + ('?' + parsed.query if parsed.query else '')
-        conn = http.client.HTTPSConnection(parsed.hostname, timeout=DATES_TIMEOUT if dates else 15,
-                                           context=ssl.create_default_context())
+        host = parsed.hostname
+        conn = pool.take(host) if pool else None
+        reusable = False
         try:
-            conn.request('GET', path, headers={'User-Agent': 'DiskLens-Updater', 'Accept-Encoding': 'identity'})
-            with conn.getresponse() as reply:
+            if conn is not None:
+                try:
+                    result = _get(conn, path)
+                except (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError):
+                    # The server retired an idle connection. Retry this GET once
+                    # on a fresh socket, never after receiving response headers.
+                    conn.close()
+                    conn = None
+            if conn is None:
+                conn = http.client.HTTPSConnection(host, timeout=DATES_TIMEOUT if dates else 15, context=context)
+                result = _get(conn, path)
+            with result as reply:
                 if reply.status in (301, 302, 303, 307, 308):
                     require(not dates, 'redirect')
                     location = reply.getheader('Location')
                     require(location and len(location) <= 8192, 'redirect')
                     url = urljoin(url, location)
+                    # Never wait for or buffer a redirect body just to reuse a socket.
+                    reusable = pool and reply.length == 0 and not reply.will_close
                     continue
                 if reply.status == 404:
                     raise UpdateError(missing)
@@ -189,16 +239,20 @@ def response(url, maximum, *, exact=False, missing='missing'):
                     require(length.isdecimal() and len(length) <= 10 and int(length) <= maximum)
                     require(not exact or int(length) == maximum, 'corrupt')
                 yield reply
+                reusable = pool and reply.isclosed() and not reply.will_close and reply.length in (0, None)
                 return
         except (OSError, http.client.HTTPException) as exc:
             raise UpdateError('offline') from exc
         finally:
-            conn.close()
+            if reusable:
+                pool.put(host, conn)
+            elif conn is not None:
+                conn.close()
     raise UpdateError('redirect')
 
 
-def read_small(url, limit, missing):
-    with response(url, limit, missing=missing) as reply:
+def read_small(url, limit, missing, *, connections=None):
+    with response(url, limit, missing=missing, connections=connections) as reply:
         raw = bytearray()
         deadline = time.monotonic() + (DATES_TIMEOUT if url == DATES_URL else 30)
         while len(raw) <= limit:
@@ -235,14 +289,14 @@ def publication_dates():
     return dates
 
 
-def metadata(leaf, limit, source_tag=None):
+def metadata(leaf, limit, source_tag=None, *, connections=None):
     missing = 'signature_missing' if leaf == NAME + '.sig' else 'missing'
-    return read_small(asset_url(leaf, source_tag), limit, missing)
+    return read_small(asset_url(leaf, source_tag), limit, missing, connections=connections)
 
 
-def atom_tags(limit=MAX_ENTRIES):
+def atom_tags(limit=MAX_ENTRIES, *, connections=None):
     """Discover bounded, same-repository release links. Titles and notes are untrusted."""
-    raw = read_small(ROOT + '.atom', ATOM_LIMIT, 'feed')
+    raw = read_small(ROOT + '.atom', ATOM_LIMIT, 'feed', connections=connections)
     try:
         xml = raw.decode('utf-8-sig')
         require(not re.search(r'<!DOCTYPE|<!ENTITY|\x00', xml, re.I), 'feed')
@@ -266,11 +320,49 @@ def atom_tags(limit=MAX_ENTRIES):
     return tags
 
 
-def stable_release(key, edition):
+def _batch(read, requests):
+    """Overlap a small batch of reads, then consume results in request order."""
+    require(1 <= len(requests) <= MAX_PARALLEL)
+    results = [Future() for _ in requests]
+
+    def worker(i):
+        try:
+            results[i].set_result(read(requests[i]))
+        except Exception as exc:
+            results[i].set_exception(exc)
+
+    # The supervisor already runs on a daemon thread. Executor shutdown hooks
+    # would hold an ordinary quit open until slow network operations finished.
+    threads = []
+    try:
+        for i in range(len(requests) - 1):
+            thread = threading.Thread(target=worker, args=(i,), daemon=True)
+            try:
+                thread.start()
+            except RuntimeError:  # A process/thread limit need not prevent a check.
+                worker(i)
+            else:
+                threads.append(thread)
+        worker(len(requests) - 1)
+    finally:
+        for thread in threads:
+            thread.join()
+    return results
+
+
+def stable_release(key, edition, *, connections=None):
     for attempt in range(2):
         try:
-            raw = metadata(NAME, LIMIT)
-            signature = metadata(NAME + '.sig', 64)
+            if connections is None:  # The on-demand version picker has its own request budget.
+                raw = metadata(NAME, LIMIT)
+                signature = metadata(NAME + '.sig', 64)
+            else:
+                manifest, proof = _batch(lambda args: metadata(*args, connections=connections),
+                                         [(NAME, LIMIT), (NAME + '.sig', 64)])
+                # A rate limit on either request must suppress retries and the feed.
+                if any(str(job.exception()) == 'limited' for job in (manifest, proof)):
+                    raise UpdateError('limited')
+                raw, signature = manifest.result(), proof.result()
             return authenticate(raw, signature, key, edition), raw, signature
         except UpdateError as exc:
             if attempt or str(exc) not in ('offline', 'signature'):
@@ -409,13 +501,40 @@ def selected_release(key, edition, choice):
     return item, raw, sig
 
 
-def latest(key, edition, *, include_prereleases=False, current=None):
+def _tagged_metadata(tags, connections, stable):
+    """Fetch independent tags in bounded groups. Never speculate on an AppImage."""
+    limited = threading.Event()
+
+    def read(tag):
+        require(not limited.is_set(), 'limited')
+        try:
+            raw = metadata(NAME, LIMIT, tag, connections=connections)
+            if stable and raw == stable[1]:
+                return raw, None
+            require(not limited.is_set(), 'limited')
+            return raw, metadata(NAME + '.sig', 64, tag, connections=connections)
+        except UpdateError as exc:
+            if str(exc) == 'limited':
+                limited.set()
+            raise
+
+    for start in range(0, len(tags), MAX_PARALLEL):
+        group = tags[start:start + MAX_PARALLEL]
+        yield from zip(group, _batch(read, group))
+
+
+def latest(key, edition, *, include_prereleases=False, current=None, connections=None):
+    with (nullcontext(connections) if connections else CheckConnections()) as session:
+        return _latest(key, edition, include_prereleases, current, session)
+
+
+def _latest(key, edition, include_prereleases, current, connections):
     if not include_prereleases:
-        return stable_release(key, edition)
+        return stable_release(key, edition, connections=connections)
     best = None
     failure = None
     try:
-        best = stable_release(key, edition)
+        best = stable_release(key, edition, connections=connections)
         # A tester finishing this cycle should see its stable release even
         # when the first preview for the next cycle is already on GitHub.
         if current and current[3] != STAGES.index(None) and best[0].number > current:
@@ -425,7 +544,7 @@ def latest(key, edition, *, include_prereleases=False, current=None):
             raise
         failure = exc
     try:
-        tags = atom_tags()
+        tags = atom_tags(connections=connections)
     except UpdateError as exc:
         if not best and str(failure) == 'missing' and str(exc) == 'feed':
             raise failure
@@ -436,12 +555,11 @@ def latest(key, edition, *, include_prereleases=False, current=None):
         raise UpdateError('feed') from exc
     # An Atom entry can describe an older release, a pre-release or a bare tag.
     # Compare only authenticated builds, never feed dates or title text.
-    for tag in tags:
+    for tag, result in _tagged_metadata(tags, connections, best):
         try:
-            raw = metadata(NAME, LIMIT, tag)
-            if best and raw == best[1]:
+            raw, signature = result.result()
+            if signature is None or (best and raw == best[1]):
                 continue
-            signature = metadata(NAME + '.sig', 64, tag)
             item = authenticate(raw, signature, key, edition, source_tag=tag, allow_preview=True)
         except UpdateError as exc:
             if str(exc) in ('limited', 'offline'):
@@ -460,14 +578,14 @@ def latest(key, edition, *, include_prereleases=False, current=None):
     return best
 
 
-def download(release, output, progress):
+def download(release, output, progress, *, connections=None):
     # Report the authenticated target even while waiting for the first bytes.
     progress(release, 0)
     digest = hashlib.sha256()
     received = 0
     deadline = time.monotonic() + 600
     next_report = 0
-    with response(release.url, release.size, exact=True, missing='asset_missing') as reply:
+    with response(release.url, release.size, exact=True, missing='asset_missing', connections=connections) as reply:
         while True:
             require(time.monotonic() < deadline, 'offline')
             chunk = reply.read1(min(128 * 1024, release.size - received + 1))

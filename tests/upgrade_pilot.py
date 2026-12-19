@@ -254,24 +254,26 @@ def exercise(work, images, screenshots, fuse):
     for action, failures, attempts in [('offline', 4, 4), ('recover', 1, 2), ('disable', 1, 1),
                                        ('startup-only', 1, 1), ('manual-retry', 1, 2)]:
         choices(interval=0 if action == 'startup-only' else 6)
-        # Each failed metadata check tries the transient transport twice.
-        (home / 'offline').write_text(str(failures * 2))
+        # Each attempt requests a manifest and a signature together. An
+        # offline check retries that pair once before returning to the GUI.
+        (home / 'offline').write_text(str(failures * 4))
         log = scenario(action, 'OFFLINE')
-        assert log.count('/latest/download/updates-v1.json') == attempts + failures, log
+        for leaf in ('updates-v1.json', 'updates-v1.json.sig'):
+            assert log.count('/latest/download/' + leaf + '\n') == attempts + failures, log
         assert json.loads(profile.read_text())['automatic'] == (action != 'disable')
         assert not list(apps.glob('.disklens-*'))
         same(original)
     choices(auto=False)
-    (home / 'offline').write_text('2')
-    assert scenario('manual-offline', 'HANDLED').count('/latest/download/updates-v1.json') == 2
+    (home / 'offline').write_text('4')
+    assert scenario('manual-offline', 'HANDLED').count('/latest/download/updates-v1.json\n') == 2
     (home / 'offline').unlink()
     choices()
     (home / 'throttled').touch()
-    assert scenario('throttled', 'HANDLED').count('/latest/download/updates-v1.json') == 1
+    assert scenario('throttled', 'HANDLED').count('/latest/download/updates-v1.json\n') == 1
     (home / 'throttled').unlink()
     choices()
     log = scenario('schedule', 'SCHEDULE')
-    assert log.count('/latest/download/updates-v1.json') == 2 and '.atom' not in log, log
+    assert log.count('/latest/download/updates-v1.json\n') == 2 and '.atom' not in log, log
     assert not json.loads(profile.read_text())['automatic']
     same(original)
     image.chmod(0o555)

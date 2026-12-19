@@ -1,5 +1,14 @@
 # DiskLens release notes
 
+## 1.1.0beta9
+
+**Less waiting before an update starts downloading.** DiskLens now checks release files in parallel and reuses its GitHub connections during each check. This also speeds up checks when you’re already up to date.
+
+- With **Include pre-releases** enabled, DiskLens checks up to three release tags at a time. It still compares verified versions and gives an available stable upgrade priority when you’re on a beta.
+- Only the selected AppImage downloads. You still choose when to restart and install it.
+
+The faster checks start once you’re running Beta 9. Your current version handles the download of Beta 9 itself. The 1.0.0 admin helper remains compatible.
+
 ## 1.1.0beta8
 
 **Sort your scan results.** Click any column heading in **All items**, **Drive tree** or either **Changes** table. Click the same heading again to reverse the order.
