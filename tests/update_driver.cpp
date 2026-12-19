@@ -1,5 +1,6 @@
 // Included only by the temporary desktop built in upgrade_pilot.py.
 #include "update_view.hpp"
+#include <QAbstractItemView>
 #include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
@@ -185,8 +186,9 @@ static void driveUpdates(lens::Window &window) {
             }
             if (step<=2) {
                 if (!named("refreshVersions")->isEnabled()) return;
-                insist(versions->isVisible() && versions->count()==(other.isEmpty()?1:2)
-                    && versions->itemText(0).contains(expected) && versions->itemText(0).contains("Latest stable"),
+                const int stable=other.isEmpty()?0:1;
+                insist(versions->isVisible() && versions->count()==(other.isEmpty()?1:4)
+                    && versions->itemText(stable).contains(expected) && versions->itemText(stable).contains("Latest stable"),
                     "wrong version list");
                 insist(!automatic->isVisible() && !named("installUpdate")->isVisible() &&
                        !window.findChild<QTimer*>("updateStartup")->isActive(),"update during browse");
@@ -197,17 +199,22 @@ static void driveUpdates(lens::Window &window) {
                     return done("UNCHANGED");
                 }
                 if (step==1) {
-                    insist(versions->currentIndex()==0,"latest stable should be first");
+                    insist(versions->currentIndex()==stable,"latest stable should be first");
                     capture(dialog,"update-versions");
                     if (!other.isEmpty()) {
-                        versions->setCurrentIndex(1);
+                        insist(versions->itemText(0)=="Stable releases" && versions->itemText(2)=="Pre-releases",
+                               "missing release sections");
+                        versions->showPopup();
+                        capture(versions->view()->window(),"update-groups");
+                        versions->hidePopup();
+                        versions->setCurrentIndex(3);
                         insist(versions->currentText().contains(other) && versions->currentText().contains("Pre-release"),
                                "earlier beta missing");
                     }
                     named("refreshVersions")->click();
                 } else {
-                    insist(versions->currentIndex()==int(!other.isEmpty()),"refresh lost selection");
-                    versions->setCurrentIndex(0);
+                    insist(versions->currentIndex()==(other.isEmpty()?0:3),"refresh lost selection");
+                    versions->setCurrentIndex(stable);
                     named("prepareVersion")->click();
                 }
                 ++step;

@@ -15,7 +15,6 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSet>
-#include <QSignalBlocker>
 #include <QSocketNotifier>
 #include <cerrno>
 #include <csignal>
@@ -340,10 +339,8 @@ bool Updates::receiveVersions(const QJsonObject &msg) {
         schedule(resumeStartup);
         return true;
     }
-    const auto old=dialog->versions->currentData().toJsonObject();
-    const QSignalBlocker block(dialog->versions);
-    dialog->versions->clear();
     if (msg["code"].isString()) {
+        dialog->setVersions({});
         auto code=msg["code"].toString();
         listWarning=code=="missing"?"GitHub has no signed stable release yet.":failure(code);
         return true;
@@ -351,6 +348,7 @@ bool Updates::receiveVersions(const QJsonObject &msg) {
     if (!msg["items"].isArray() || msg["items"].toArray().size()>10 || !msg["warning"].isString()) return false;
     listWarning=partialList(msg["warning"].toString());
     QSet<QString> ids;
+    QList<UpdateDialog::VersionChoice> choices;
     for (const auto &entry:msg["items"].toArray()) {
         const auto item=entry.toObject();
         const auto id=item["id"].toString();
@@ -359,10 +357,9 @@ bool Updates::receiveVersions(const QJsonObject &msg) {
             (item["latest"].toBool() && item["prerelease"].toBool()) ||
             buildName(item)==QString(version)+revision(packageRevision)) return false;
         ids.insert(id);
-        const auto channel=item["latest"].toBool()?"Latest stable":item["prerelease"].toBool()?"Pre-release":"Stable";
-        dialog->versions->addItem(buildName(item)+"  ·  "+channel,item);
-        if (item==old) dialog->versions->setCurrentIndex(dialog->versions->count()-1);
+        choices.append({buildName(item),item});
     }
+    dialog->setVersions(choices);
     return true;
 }
 

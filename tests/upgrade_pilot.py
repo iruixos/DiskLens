@@ -182,8 +182,8 @@ def exercise(work, images, screenshots, fuse):
             if row.startswith(b'PNG ') and screenshots:
                 _, key, payload = row.split(b' ')
                 assert key in (b'update-choice', b'update-ready', b'update-installed', b'update-settings',
-                               b'update-progress', b'update-versions', b'update-downgrade')
-                if version in ('', VERSION) or key in (b'update-versions', b'update-downgrade'):
+                               b'update-progress', b'update-versions', b'update-groups', b'update-downgrade')
+                if version in ('', VERSION) or key in (b'update-versions', b'update-groups', b'update-downgrade'):
                     (screenshots / (key.decode() + '.png')).write_bytes(base64.b64decode(payload))
             else:
                 trace.append(row.decode(errors='replace'))

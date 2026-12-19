@@ -6,6 +6,7 @@
 #include "disk_stack.hpp"
 #include "scandial.hpp"
 #include "storage_map.hpp"
+#include "update_view.hpp"
 #include "wayland_repaints.hpp"
 #include "window.hpp"
 #include <QAccessible>
@@ -74,6 +75,57 @@ void checkContrast(Theme id) {
                         theme::mix(c.link,c.drive,t),theme::mix(c.drive,c.folder,t)})
             assert(contrast(fill,c.page)>=minimum);
     }
+}
+
+void checkVersionGroups() {
+    QWidget owner;
+    owner.resize(840,680);
+    UpdateDialog dialog(&owner);
+    auto box=dialog.versions;
+    const auto build=[](QString name,bool preview=false,bool latest=false) {
+        return UpdateDialog::VersionChoice{name,{{"version",name},{"prerelease",preview},{"latest",latest}}};
+    };
+    const auto latest=build("1.0.10",false,true),older=build("1.0.9");
+    const auto beta=build("1.1.0beta1",true),numericPreview=build("1.2.0",true);
+    // The supervisor can interleave older stable releases with previews.
+    dialog.setVersions({latest,numericPreview,beta,older});
+    assert(box->count()==6 && box->currentIndex()==1);
+    assert(box->itemText(0)=="Stable releases" && box->itemText(3)=="Pre-releases");
+    for (int row:{0,3}) {
+        assert(box->model()->index(row,0).flags()==Qt::NoItemFlags);
+        assert(!box->itemData(row).isValid());
+    }
+    assert(box->itemData(1).toJsonObject()==latest.offer && box->itemData(2).toJsonObject()==older.offer);
+    assert(box->itemData(4).toJsonObject()==numericPreview.offer && box->itemData(5).toJsonObject()==beta.offer);
+    assert(box->itemText(1).contains("Latest stable") && box->itemText(4).contains("Pre-release"));
+    box->setCurrentIndex(2);
+    QTest::keyClick(box,Qt::Key_Down);
+    assert(box->currentIndex()==4);
+    QTest::keyClick(box,Qt::Key_Up);
+    assert(box->currentIndex()==2);
+    QTest::keyClick(box,Qt::Key_Home);
+    assert(box->currentIndex()==1);
+
+    dialog.show();
+    box->showPopup();
+    auto view=box->view();
+    QTest::mouseClick(view->viewport(),Qt::LeftButton,{},view->visualRect(box->model()->index(3,0)).center());
+    assert(box->currentIndex()==1);
+    if (!view->isVisible()) box->showPopup();
+    QTest::keyClick(view,Qt::Key_End);
+    QTest::keyClick(view,Qt::Key_Return);
+    assert(box->currentData().toJsonObject()==beta.offer);
+    box->hidePopup();
+    dialog.hide();
+
+    dialog.setVersions({latest,beta});
+    assert(box->currentIndex()==3 && box->currentData().toJsonObject()==beta.offer);
+    dialog.setVersions({beta});
+    assert(box->count()==1 && box->currentIndex()==0 && box->itemText(0).contains("Pre-release"));
+    dialog.setVersions({latest,older});
+    assert(box->count()==2 && box->currentData().toJsonObject()==latest.offer);
+    dialog.setVersions({});
+    assert(!box->count() && !box->currentData().isValid());
 }
 
 void checkRepaints() {
@@ -280,6 +332,7 @@ void checkDial(Theme id) {
 
 void testThemes(const Inventory &drives,void (*preview)(QWidget &)) {
     assert(theme::current()==Theme::Dark);
+    checkVersionGroups();
     checkRepaints();
     checkMapTiles(128);
     checkMapTiles(256);

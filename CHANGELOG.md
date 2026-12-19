@@ -1,5 +1,15 @@
 # DiskLens release notes
 
+## 1.1.0beta3
+
+**Stable releases and pre-releases now have separate sections.** Click the version in the footer, then open **Choose version…**. When both kinds are available, stable builds appear first with a shield icon. Pre-releases appear below a divider with a stacked layers icon.
+
+- Use the arrow keys to move between builds. The headings are labels and cannot be selected.
+- **Refresh** keeps your selection if the same verified build is still available.
+- To leave the beta, choose **Latest stable**. Installing it turns off **Include pre-releases** and keeps your update schedule.
+
+This is a pre-release. Version switching requires a writable AppImage. The optional admin helper stays in place.
+
 ## 1.1.0beta2
 
 **Return to stable from the app.** Select the DiskLens version in the footer, open **Choose version…** and select **Latest stable**. Choose **Prepare downgrade** to download and verify the AppImage. When you’re ready to clear the current scan results, choose **Restart & downgrade**. You can also choose **Later**.

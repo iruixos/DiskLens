@@ -267,6 +267,8 @@ void apply(Theme id) {
     QTreeWidget#targetMounts::item:disabled { color:@muted; }
     QDialog QCheckBox:focus { color:@focus; text-decoration:underline; }
     QComboBox { padding-right:20px; }
+    QComboBox#updateVersions { combobox-popup:0; }
+    QComboBox#updateVersions QAbstractItemView::item { padding-left:6px; }
     QComboBox#directoryMode, QComboBox#rankMetric { font-size:13px; font-weight:500; color:@folder;
         padding:2px 26px 2px 10px; min-height:19px; border-radius:7px; }
     QComboBox#rankMetric { color:@link; }

@@ -3,6 +3,7 @@
 #include "brandcredit.hpp"
 #include "window.hpp"
 
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -15,7 +16,10 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
+#include <QSignalBlocker>
+#include <QStandardItemModel>
 #include <QStyle>
+#include <QStyledItemDelegate>
 #include <QTextBrowser>
 #if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
 #include <QAccessibilityHints>
@@ -149,6 +153,42 @@ class OfflineNotes final : public QTextBrowser {
     // Render only the bundled text, even for Markdown containing images or links.
     QVariant loadResource(int,const QUrl &) override {return {};}
 };
+
+// Only headings have this role. Qt::UserRole stays reserved for a verified offer.
+constexpr int sectionRole=Qt::UserRole+1;
+class VersionDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem &option,const QModelIndex &index) const override {
+        auto size=QStyledItemDelegate::sizeHint(option,index);
+        return {size.width()+20,qMax(32,size.height()+10)};
+    }
+    void paint(QPainter *p,const QStyleOptionViewItem &option,const QModelIndex &index) const override {
+        const auto section=index.data(sectionRole);
+        if (!section.isValid()) {
+            QStyledItemDelegate::paint(p,option,index);
+            return;
+        }
+        const QColor tint=section.toBool()?colors.warning:colors.good;
+        const auto label=index.data().toString().toUpper();
+        p->save();
+        p->fillRect(option.rect,colors.panel);
+        auto font=option.font;
+        font.setWeight(QFont::DemiBold);
+        font.setLetterSpacing(QFont::AbsoluteSpacing,.7);
+        if (font.pixelSize()>0) font.setPixelSize(qMax(12,font.pixelSize()-2));
+        p->setFont(font);
+        p->setPen(tint);
+        const auto text=option.rect.adjusted(10,0,-10,0);
+        p->drawText(text,Qt::AlignLeft|Qt::AlignVCenter,label);
+        const int start=text.left()+p->fontMetrics().horizontalAdvance(label)+12;
+        if (start<text.right()) {
+            p->setPen(theme::mix(colors.panel,tint,.45));
+            p->drawLine(start,text.center().y(),text.right(),text.center().y());
+        }
+        p->restore();
+    }
+};
 }
 
 UpdateDialog::UpdateDialog(QWidget *owner):QDialog(owner) {
@@ -174,6 +214,11 @@ UpdateDialog::UpdateDialog(QWidget *owner):QDialog(owner) {
     versions=new QComboBox;
     versions->setObjectName("updateVersions");
     versions->setAccessibleName("Verified DiskLens versions");
+    versionModel=new QStandardItemModel(versions);
+    versions->setModel(versionModel);
+    versions->setItemDelegate(new VersionDelegate(versions));
+    versions->view()->setIconSize(versions->iconSize());
+    versions->view()->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     versions->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
     versions->setMaxVisibleItems(10);
     body->addWidget(versions);
@@ -233,6 +278,35 @@ UpdateDialog::UpdateDialog(QWidget *owner):QDialog(owner) {
     buttons->addStretch();
     for (auto button:{dismiss,manual,check,enable,install,prepare}) buttons->addWidget(button);
     layout->addLayout(buttons);
+}
+
+void UpdateDialog::setVersions(const QList<VersionChoice> &choices) {
+    const auto previous=versions->currentData().toJsonObject();
+    const QSignalBlocker block(versions);
+    versions->clear();
+    // Keep the supervisor's ordering within each channel, including Latest stable.
+    // Numeric versions can be previews too, so always use its verified classification.
+    QList<VersionChoice> stable,early;
+    for (const auto &choice:choices)
+        (choice.offer["prerelease"].toBool()?early:stable).append(choice);
+    int selected=-1;
+    for (bool preview:{false,true}) {
+        const auto &group=preview?early:stable;
+        if (group.isEmpty()) continue;
+        if (!stable.isEmpty() && !early.isEmpty()) {
+            auto item=new QStandardItem(preview?"Pre-releases":"Stable releases");
+            item->setFlags(Qt::NoItemFlags);
+            item->setData(preview,sectionRole);
+            versionModel->appendRow(item);
+        }
+        const auto mark=preview?icon(Symbol::Layers,&Palette::warning):icon(Symbol::Shield,&Palette::good);
+        for (const auto &[name,offer]:group) {
+            const auto channel=preview?"Pre-release":offer["latest"].toBool()?"Latest stable":"Stable";
+            versions->addItem(mark,name+"  ·  "+channel,offer);
+            if (selected<0 || offer==previous) selected=versions->count()-1;
+        }
+    }
+    versions->setCurrentIndex(selected);
 }
 
 void UpdateDialog::reject() {
