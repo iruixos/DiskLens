@@ -8,11 +8,14 @@
 #include <QComboBox>
 #include <QMessageBox>
 #include <QDir>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSet>
+#include <QSignalBlocker>
 #include <QSocketNotifier>
 #include <cerrno>
 #include <csignal>
@@ -24,6 +27,9 @@ namespace lens {
 namespace {
 
 QString failure(const QString &code) {
+    if (code == "selection") return "This release changed. Choose a version again to see the current list.";
+    if (code == "conflict") return "Two releases disagree about the same build. Your copy is unchanged.";
+    if (code == "downgrade") return "An older or conflicting build was offered. Your copy is unchanged.";
     if (code == "offline" || code == "feed")
         return "Couldn’t reach GitHub Releases. Check your connection and try again.";
     if (code == "limited") return "GitHub is limiting requests. Try again later.";
@@ -52,6 +58,27 @@ QString manualGuidance() {
 
 QString revision(int number) {
     return number > 1 ? QString(" r%1").arg(number) : QString();
+}
+
+QString buildName(const QJsonObject &item) {
+    return item["version"].toString()+revision(item["revision"].toInt());
+}
+
+bool validOffer(const QJsonObject &item,bool previews) {
+    static const QRegularExpression versionPattern(R"(^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(?:-?(alpha|beta|rc)\.?[1-9][0-9]{0,8})?$)");
+    static const QRegularExpression hashPattern("^[a-f0-9]{64}$");
+    const auto match=versionPattern.match(item["version"].toString());
+    return match.hasMatch() && item["revision"].toInt()>0 &&
+           hashPattern.match(item["id"].toString()).hasMatch() && item["prerelease"].isBool() &&
+           (item["prerelease"].toBool()?previews:match.captured(1).isEmpty());
+}
+
+QString partialList(const QString &code) {
+    if (code.isEmpty()) return {};
+    if (code=="limited") return "GitHub is limiting requests. Some versions may be missing. Refresh later.";
+    if (code=="verification" || code=="openssl")
+        return "Some releases couldn’t be verified. Only verified versions are shown.";
+    return "GitHub returned an incomplete list. Some versions may be missing. Try Refresh.";
 }
 
 bool preparePipe(int fd, int direction) {
@@ -84,7 +111,7 @@ void Updates::disconnectChannel() {
     if (reader_ >= 0) ::close(reader_);
     if (writer_ >= 0) ::close(writer_);
     reader_ = writer_ = -1;
-    supported = pending = saving = first = false;
+    supported = pending = saving = first = browsing = listing = false;
     startup.stop();
     periodic.stop();
     notice.stop();
@@ -164,6 +191,14 @@ void Updates::start() {
 void Updates::makeDialog() {
     if (dialog) return;
     dialog=new UpdateDialog(owner);
+    connect(dialog->choose,&QPushButton::clicked,this,[this]{browse(false);});
+    connect(dialog->refresh,&QPushButton::clicked,this,[this]{browse(true);});
+    connect(dialog->prepare,&QPushButton::clicked,this,&Updates::prepareVersion);
+    connect(dialog->versions,&QComboBox::currentIndexChanged,this,[this]{if (browsing) render();});
+    connect(dialog->dismiss,&QPushButton::clicked,this,[this]{
+        if (browsing) endBrowse();
+        else dialog->close();
+    });
     connect(dialog->check,&QPushButton::clicked,this,[this]{check(false);});
     connect(dialog->install,&QPushButton::clicked,this,&Updates::install);
     connect(dialog->releases,&QPushButton::clicked,this,[this]{
@@ -180,6 +215,7 @@ void Updates::makeDialog() {
     }
     connect(dialog->interval,&QComboBox::activated,this,[this]{if (!first) savePreferences();});
     connect(dialog,&QDialog::finished,this,[this]{
+        if (browsing) endBrowse();
         // Escape leaves automatic checks off. Only an explicit choice persists.
         if (first && !saving) {
             first=false;
@@ -234,11 +270,11 @@ void Updates::presentNotice() {
 }
 
 bool Updates::working() const {
-    return saving || state==State::Checking || state==State::Downloading || state==State::Installing;
+    return saving || listing || state==State::Checking || state==State::Downloading || state==State::Installing;
 }
 
 void Updates::savePreferences() {
-    if (!supported || working()) return;
+    if (!supported || browsing || working()) return;
     saving=true;
     startup.stop();
     periodic.stop();
@@ -259,26 +295,96 @@ void Updates::applyPreferences(const QJsonObject &choices) {
 void Updates::schedule(bool initial) {
     periodic.stop();
     startup.stop();
-    if (!supported || working() || !preferences["automatic"].toBool() || state==State::Ready) return;
+    if (!supported || browsing || working() || !preferences["automatic"].toBool() || state==State::Ready) return;
     int hours=preferences["interval"].toInt();
     if (initial) startup.start(3000);
     else if (hours) periodic.start(hours*3600000);
 }
 
 void Updates::check(bool automatic) {
-    if (!supported || first || working() || state==State::Ready) return;
+    if (!supported || first || browsing || working() || state==State::Ready) return;
     startup.stop();
     periodic.stop();
+    selection={};
+    digest.clear();
     state=State::Checking;
     render();
     send({{"type","check"},{"automatic",automatic}});
 }
 
+void Updates::browse(bool refresh) {
+    if (!supported || first || working() || !dialog->isVisible() || !canInstall() || browsing!=refresh) return;
+    if (!browsing) {
+        resumeStartup=startup.isActive();
+        dialog->versions->clear();
+    }
+    startup.stop();
+    periodic.stop();
+    browsing=listing=true;
+    listWarning.clear();
+    render();
+    dialog->dismiss->setFocus();
+    send({{"type","versions"},{"refresh",refresh}});
+}
+
+void Updates::endBrowse() {
+    browsing=false;
+    render();
+    if (dialog->isVisible()) dialog->choose->setFocus();
+    if (!listing) schedule(resumeStartup);
+}
+
+bool Updates::receiveVersions(const QJsonObject &msg) {
+    listing=false;
+    if (!browsing) {
+        schedule(resumeStartup);
+        return true;
+    }
+    const auto old=dialog->versions->currentData().toJsonObject();
+    const QSignalBlocker block(dialog->versions);
+    dialog->versions->clear();
+    if (msg["code"].isString()) {
+        auto code=msg["code"].toString();
+        listWarning=code=="missing"?"GitHub has no signed stable release yet.":failure(code);
+        return true;
+    }
+    if (!msg["items"].isArray() || msg["items"].toArray().size()>10 || !msg["warning"].isString()) return false;
+    listWarning=partialList(msg["warning"].toString());
+    QSet<QString> ids;
+    for (const auto &entry:msg["items"].toArray()) {
+        const auto item=entry.toObject();
+        const auto id=item["id"].toString();
+        if (!validOffer(item,preferences["include_prereleases"].toBool()) ||
+            !item["latest"].isBool() || !item["downgrade"].isBool() || ids.contains(id) ||
+            (item["latest"].toBool() && item["prerelease"].toBool()) ||
+            buildName(item)==QString(version)+revision(packageRevision)) return false;
+        ids.insert(id);
+        const auto channel=item["latest"].toBool()?"Latest stable":item["prerelease"].toBool()?"Pre-release":"Stable";
+        dialog->versions->addItem(buildName(item)+"  ·  "+channel,item);
+        if (item==old) dialog->versions->setCurrentIndex(dialog->versions->count()-1);
+    }
+    return true;
+}
+
+void Updates::prepareVersion() {
+    if (!browsing || working() || !supported || !dialog->isVisible() || !canInstall()) return;
+    const auto item=dialog->versions->currentData().toJsonObject();
+    if (!validOffer(item,preferences["include_prereleases"].toBool())) return;
+    browsing=pending=false;
+    selection=item;
+    digest.clear();
+    candidate=buildName(item);
+    state=State::Checking;
+    render();
+    dialog->dismiss->setFocus();
+    send({{"type","select"},{"id",item["id"]}});
+}
+
 void Updates::install() {
-    if (!supported || working() || state!=State::Ready || !dialog->isVisible() || !canInstall()) return;
+    if (!supported || browsing || working() || state!=State::Ready || !dialog->isVisible() || !canInstall()) return;
     state=State::Installing;
     render();
-    send({{"type","install"},{"id",digest}});
+    send({{"type",selection.isEmpty()?"install":"switch"},{"id",digest}});
 }
 
 bool Updates::receive(const QJsonObject &msg) {
@@ -300,6 +406,8 @@ bool Updates::receive(const QJsonObject &msg) {
         if (pending) notice.start(350);
         schedule(true);
     } else if (type=="preferences_changed" && !saving && working()) {
+        browsing=listing=false;
+        selection={};
         applyPreferences(choices);
         digest.clear();
         candidate.clear();
@@ -319,6 +427,7 @@ bool Updates::receive(const QJsonObject &msg) {
             const bool enabled=!preferences["automatic"].toBool() && choices["automatic"].toBool();
             applyPreferences(choices);
             if (channel) {
+                selection={};
                 digest.clear();
                 candidate.clear();
                 state=State::Idle;
@@ -330,6 +439,12 @@ bool Updates::receive(const QJsonObject &msg) {
             }
             schedule(enabled || channel);
         }
+    } else if (type=="versions" && listing) {
+        if (!receiveVersions(msg)) return false;
+        render();
+        if (browsing && dialog->isVisible())
+            (dialog->versions->count()?static_cast<QWidget *>(dialog->versions):dialog->refresh)->setFocus();
+        return true;
     } else if (type=="quit" && state==State::Installing && msg["id"].toString()==digest) {
         if (!dialog->isVisible() || !canInstall()) return false;
         notifier_->setEnabled(false);
@@ -339,14 +454,18 @@ bool Updates::receive(const QJsonObject &msg) {
         return true;
     } else if (type=="error") {
         const auto code=msg["code"].toString();
-        if (code=="missing" || code=="channel") {
+        if (listing) return false;
+        if (selection.isEmpty() && (code=="missing" || code=="channel")) {
             state=State::Current;
             detail=preferences["include_prereleases"].toBool()?
                 "No signed release is available yet.":"No signed stable release is available yet.";
         } else {
             state=State::Error;
-            detail=failure(code);
+            detail=failure(code=="missing" || code=="channel"?"selection":code);
         }
+        selection={};
+        digest.clear();
+        pending=false;
         schedule();
     } else if (state==State::Checking || state==State::Downloading) {
         if (type=="checking") return true;
@@ -356,19 +475,22 @@ bool Updates::receive(const QJsonObject &msg) {
             state=State::Downloading;
             detail=QString("%1 of %2").arg(amount(received),amount(total));
             dialog->progress->setValue(int(100LL*received/total));
-        } else if (type=="current") {
+        } else if (type=="current" && selection.isEmpty()) {
             state=State::Current;
-            detail="You have the latest available version for these settings.";
+            detail=!preferences["include_prereleases"].toBool() && QString(version).contains(QRegularExpression("[a-z]"))?
+                "You’re running a pre-release. Use Choose version to return to stable.":
+                "You have the latest available version for these settings.";
             schedule();
         } else if (type=="ready") {
-            const auto next=msg["version"].toString();
-            const int rev=msg["revision"].toInt();
+            if (!validOffer(msg,preferences["include_prereleases"].toBool()) ||
+                !msg["leave_previews"].isBool() || (msg["leave_previews"].toBool() && msg["prerelease"].toBool()) ||
+                msg["selected"].toBool() != !selection.isEmpty() ||
+                (selection.isEmpty() && msg["downgrade"].toBool())) return false;
+            for (auto it=selection.constBegin();it!=selection.constEnd();++it)
+                if (msg[it.key()]!=it.value()) return false;
             digest=msg["id"].toString();
-            if (!QRegularExpression("^[a-z0-9.-]{5,56}$").match(next).hasMatch() || rev<1 ||
-                !QRegularExpression("^[a-f0-9]{64}$").match(digest).hasMatch() ||
-                !msg["prerelease"].isBool() || (msg["prerelease"].toBool() &&
-                                               !preferences["include_prereleases"].toBool())) return false;
-            candidate=next+revision(rev);
+            candidate=buildName(msg);
+            leavePreviews=msg["leave_previews"].toBool();
             state=State::Ready;
             pending=!dialog->isVisible();
             if (pending) notice.start(150);
@@ -381,12 +503,35 @@ bool Updates::receive(const QJsonObject &msg) {
 void Updates::render() {
     const bool ready=state==State::Ready;
     const bool installing=state==State::Installing;
+    const bool downgrade=ready && selection.value("downgrade").toBool();
+    const bool previews=preferences["include_prereleases"].toBool();
+    const auto current=QString(version)+revision(packageRevision);
+    const auto chosen=dialog->versions->currentData().toJsonObject();
+    const bool available=browsing && !listing && !chosen.isEmpty();
     button_->setReady(ready);
-    QString title="DiskLens "+QString(version)+revision(packageRevision), description;
-    QString warning;
-    if (first) {
+    QString title="DiskLens "+current, description, warning;
+    QString note="Only the AppImage is updated. Manage the optional admin helper separately in Settings → About.";
+    if (browsing) {
+        title="Choose a version";
+        description=listing?"Checking signed releases on GitHub…":
+            "Installed "+current+(previews?"  ·  Stable and pre-release builds":"  ·  Stable builds");
+        warning=listWarning;
+        if (available) {
+            note.clear();
+            if (chosen["downgrade"].toBool()) note+="Older versions may lack fixes or ignore newer settings. ";
+            if (chosen["prerelease"].toBool()) note+="This is a pre-release. ";
+            else if (previews) note+="Installing this version turns off pre-releases. ";
+            if (!chosen["prerelease"].toBool() && !chosen["latest"].toBool() && preferences["automatic"].toBool())
+                note+="Automatic checks may offer a newer stable version. ";
+            note+="DiskLens will verify the AppImage and ask before restarting.";
+        } else if (!listing && warning.isEmpty()) {
+            note=previews?"No other compatible signed versions are available.":
+                "No other compatible stable versions are available.";
+        } else note.clear();
+    } else if (first) {
         title="Keep DiskLens up to date?";
         description="DiskLens can check GitHub when you open the app and download verified updates in the background. You decide when to restart.";
+        note="Scan data stays on this computer. Change these settings later by selecting the version in the footer.";
     } else if (state==State::Error) {
         title="Couldn’t update DiskLens";
         description=detail;
@@ -394,23 +539,28 @@ void Updates::render() {
         description=manualGuidance();
     } else if (ready) {
         title="DiskLens "+candidate+" is ready";
-        description="Version "+QString(version)+revision(packageRevision)+" is installed. The update is verified. DiskLens will reopen in standard mode.";
+        description=downgrade?"Downgrade from "+current+" to "+candidate+" on restart.":
+            "Version "+current+" is installed. The update is verified.";
+        description+=" DiskLens will reopen in standard mode.";
+        if (leavePreviews && previews) description+=" Pre-releases will be turned off.";
         if (owner->report || owner->standard)
             warning="Restarting clears your current scan results and comparisons.";
     } else if (installing) {
         title="Preparing to restart";
         description="Checking the AppImage again before installation…";
     } else if (state==State::Checking) {
-        description="Checking GitHub for signed releases…";
+        description=selection.isEmpty()?"Checking GitHub for signed releases…":
+            "Verifying the selected release of DiskLens "+candidate+"…";
     } else if (state==State::Downloading) {
-        title="Downloading update";
+        title=selection.isEmpty()?"Downloading update":"Downloading DiskLens "+candidate;
         description=detail;
     } else if (state==State::Current) {
         description=detail;
     } else {
         description="Check for signed AppImage updates on GitHub. DiskLens asks before restarting.";
     }
-    if (saveError) {
+    if (listing && !browsing) note="Finishing the release list check…";
+    if (saveError && !browsing) {
         if (!warning.isEmpty()) warning+="\n";
         warning+="Couldn’t save update settings. Your previous choices still apply.";
     }
@@ -419,21 +569,28 @@ void Updates::render() {
     dialog->description->setText(description);
     dialog->warning->setText(warning);
     dialog->warning->setVisible(!warning.isEmpty());
-    dialog->privacy->setText(first?"Scan data stays on this computer. Change these settings later by selecting the version in the footer.":
-        "Only the AppImage is updated. Manage the optional admin helper separately in Settings → About.");
-    dialog->privacy->setVisible(supported && !installing);
+    dialog->privacy->setText(note);
+    dialog->privacy->setVisible(supported && !installing && !note.isEmpty());
+    dialog->versions->setVisible(available);
+    dialog->choose->setVisible(supported && !first && !browsing && !installing);
+    dialog->prepare->setVisible(available);
+    dialog->prepare->setText(chosen["downgrade"].toBool()?"Prepare downgrade":"Prepare update");
+    dialog->refresh->setVisible(browsing);
     dialog->progress->setVisible(state==State::Downloading);
-    dialog->preferences->setVisible(supported && !installing);
+    dialog->preferences->setVisible(supported && !installing && !browsing);
     dialog->preferences->setEnabled(!working());
     dialog->automatic->setVisible(!first);
     dialog->interval->setEnabled(first || dialog->automatic->isChecked());
-    dialog->dismiss->setText(ready?"Later":"Close");
+    dialog->dismiss->setText(browsing?"Back":ready?"Later":"Close");
     dialog->dismiss->setVisible(!first && !installing);
-    dialog->releases->setVisible(!first && (!supported || state==State::Error));
-    dialog->check->setVisible(supported && !first && !ready && !installing);
-    dialog->install->setVisible(ready);
+    dialog->releases->setVisible(!first && !browsing && (!supported || state==State::Error));
+    dialog->check->setVisible(supported && !first && !ready && !installing && !browsing);
+    dialog->install->setVisible(ready && !browsing);
+    dialog->install->setText(downgrade?"Restart && downgrade":"Restart && install");
+    dialog->install->setAccessibleName(downgrade?"Restart and downgrade":"Restart and install");
     for (auto button:{dialog->enable,dialog->manual}) button->setVisible(first);
-    for (auto button:{dialog->enable,dialog->manual,dialog->check,dialog->install}) button->setEnabled(!working());
+    for (auto button:{dialog->enable,dialog->manual,dialog->check,dialog->install,dialog->choose,
+                      dialog->prepare,dialog->refresh}) button->setEnabled(!working());
     if (dialog->isVisible()) dialog->fit();
 }
 }

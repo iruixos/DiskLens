@@ -380,7 +380,7 @@ public:
 }
 
 void configureApp() {
-    QApplication::setApplicationName("iruixos DiskLens");
+    QApplication::setApplicationName("disklens");
     QApplication::setApplicationVersion(version);
     QApplication::setOrganizationName("iruixos");
     QApplication::setDesktopFileName("disklens");
@@ -488,7 +488,7 @@ Window::Window(Preferences *preference,std::function<Inventory()> getVolumes, De
     if (!systemCall) systemCall=[](const QDBusMessage &call){
         return QDBusConnection::systemBus().asyncCall(call,call.isInteractiveAuthorizationAllowed()?125000:3000);
     };
-    setWindowTitle(QApplication::applicationDisplayName()+"  ·  "+version);
+    setWindowTitle(QString("iruixos DiskLens  ·  ")+version);
     setObjectName("window");
     auto base=new QVBoxLayout(this);
     base->setContentsMargins(0,0,0,0);

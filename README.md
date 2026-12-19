@@ -21,11 +21,11 @@
 
 DiskLens is a read-only desktop app for Linux. Explore a folder, a mounted drive or your whole system. Scan results stay in memory.
 
-[Download DiskLens 1.1.0 Beta 1](https://github.com/iruixos/DiskLens/releases/tag/beta-1.1.0-1) · [Quick start](#quick-start) · [Linux compatibility](#linux-compatibility) · [Upgrade](#trying-the-beta) · [Release notes](CHANGELOG.md#110beta1) · [Build from source](#building-from-source)
+[Download DiskLens 1.1.0 Beta 2](https://github.com/iruixos/DiskLens/releases/tag/beta-1.1.0-2) · [Quick start](#quick-start) · [Linux compatibility](#linux-compatibility) · [Upgrade](#trying-the-beta) · [Release notes](CHANGELOG.md#110beta2) · [Build from source](#building-from-source)
 
 ## Quick start
 
-1. Download **`DiskLens-1.1.0beta1-x86_64.AppImage`** and its `.sha256` file from the same release. [Verify and run the AppImage](#running-the-appimage) as your regular user.
+1. Download **`DiskLens-1.1.0beta2-x86_64.AppImage`** and its `.sha256` file from the same release. [Verify and run the AppImage](#running-the-appimage) as your regular user.
 2. On **Ready to scan**, choose **Scan target → Home** for a first look at your files. Or leave **All drives** selected to scan mounted internal drives. External drives and Btrfs snapshots are opt-in.
 3. Select **Start scan**. Follow a large folder into **Drive tree** or zoom into the **Storage map**. Select **Rescan & compare** to see [what changed](#comparing-two-scans).
 
@@ -39,19 +39,21 @@ DiskLens is a read-only desktop app for Linux. Explore a folder, a mounted drive
 | See the biggest folders and files side by side | [Overview](#directory-ranking-modes) and [Top 20](docs/top20.png) |
 | Change the theme, progress animation or scan speed | [Settings](#settings) |
 | Scan a protected location | [Optional admin helper](#installing-the-admin-helper) |
-| Check for updates or change the schedule | [Version number in the footer](#appimage-updates) |
+| Check for updates, change the schedule or return to stable | [Version number in the footer](#appimage-updates) |
 
 ## Trying the beta
 
-**This branch contains DiskLens 1.1.0 Beta 1** (`beta-1.1.0-1`). Keep a separate copy of the [stable AppImage](https://github.com/iruixos/DiskLens/releases/latest) if you want to switch back. The two builds use the same saved preferences. Each window keeps its results and visible drive selection in memory.
+**This branch contains DiskLens 1.1.0 Beta 2** (`beta-1.1.0-2`). The beta and stable AppImages share saved preferences. Each window keeps its scan results and visible drive selection in memory.
 
-To receive the beta on a writable **1.0.0** AppImage after publication, select the version in the footer, enable **Include pre-releases** and choose **Check for updates**. Finish reviewing the scan before choosing **Restart & install**. DiskLens reopens in standard mode with the version and release notes. Turning off pre-releases stops future beta offers. To return to 1.0.0, close the beta and open the separate stable AppImage.
+To receive the beta on a writable **1.0.0** AppImage after publication, select the version in the footer, enable **Include pre-releases** and choose **Check for updates**. Finish reviewing the scan before choosing **Restart & install**. DiskLens reopens in standard mode with the version and release notes.
 
-The **1.0.0 admin helper remains compatible**. The optional 1.1.0beta1 helper adds per-drive detail for condensed scans. Home offers the matching package under **Review update…**. Installing the AppImage leaves the system helper in place. Bazzite and Fedora Atomic activate a staged helper upgrade after a system restart.
+**To return to stable**, select the version in the footer and choose **Choose version… → Latest stable**. If the stable release is older, select **Prepare downgrade**, then **Restart & downgrade**. [See how version switching works](#choosing-an-appimage-version). You can also [download stable directly](https://github.com/iruixos/DiskLens/releases/latest).
+
+The **1.0.0 admin helper remains compatible**. The optional 1.1.0beta2 helper adds per-drive detail for condensed scans. Home offers the matching package under **Review update…**. Installing the AppImage leaves the system helper in place. Bazzite and Fedora Atomic activate a staged helper upgrade after a system restart.
 
 ## Using DiskLens
 
-Local builds are grouped by version under `dist/`. For 1.1.0beta1, run the [AppImage](#running-the-appimage) commands from `dist/1.1.0beta1/`. If you downloaded the files separately, use your download folder.
+Local builds are grouped by version under `dist/`. For 1.1.0beta2, run the [AppImage](#running-the-appimage) commands from `dist/1.1.0beta2/`. If you downloaded the files separately, use your download folder.
 
 1. Open DiskLens as your normal desktop user. Choose any options before selecting **Start scan**. With **All drives**, the **Space used** card shows filesystem usage and capacity. When you choose specific drives, mounts, Home or a folder, it shows the space counted inside your selection. The other cards show the directories, files and skipped entries encountered by the scan. You can **Pause** and **Resume** a scan, or press **Stop** to inspect partial results.
 2. On **Overview**, expand a drive to inspect its mounts. Choose **Allocated** or **Apparent** above the lists to change the [ranking measurement](#comparing-allocated-and-apparent-sizes). Use the [menu beside Directories](#directory-ranking-modes) to change how folders are ranked. Choose **Top 5** (the default), **Top 10** or **Top 20** to change both lists instantly. Each list scrolls independently when space is tight. DiskLens remembers this choice when preference storage is enabled. Select a result to reveal it in **Drive tree**. The bars compare each entry to the largest in its group.
@@ -254,7 +256,7 @@ DiskLens checks local version information in the background at launch, when you 
 Open **Scan target** from the start screen or beside **Rescan** after a scan finishes or stops. In a narrow results window, look for the folder button. The **Home** tab inside this picker selects your Linux home folder. The house button in the main window opens [scan setup](#returning-home). To open the picker directly on launch, use the following command or add `--choose-target` to the native launcher. **Cancel** returns to the screen you came from without scanning.
 
 ```sh
-./DiskLens-1.1.0beta1-x86_64.AppImage --choose-target
+./DiskLens-1.1.0beta2-x86_64.AppImage --choose-target
 ```
 
 | Tab | What DiskLens scans |
@@ -372,7 +374,7 @@ You can choose **Admin mode** before your first scan or after a standard scan sk
 
 #### Installing the admin helper
 
-**The AppImage is enough.** The 1.1.0beta1 AppImage and native x86-64 release carry all three helper packages. DiskLens selects one using the host distribution and package tools. Standard scans and power protection work without a helper.
+**The AppImage is enough.** The 1.1.0beta2 AppImage and native x86-64 release carry all three helper packages. DiskLens selects one using the host distribution and package tools. Standard scans and power protection work without a helper.
 
 1. Open **Settings → About → Install admin helper…**. **Settings → Scanning → Admin helper…** leads to the same page. For an older installed helper, choose **Update admin helper…** or **Review update…** on [Home](#admin-helper-updates-on-home).
 2. Review the package, version and command. Choose **Install here** or **Update here**. Use **Yes** or **No** when prompted. Your desktop handles authorization. DiskLens has no password field.
@@ -424,33 +426,33 @@ For **All drives**, helpers 0.5.3 through 0.5.6 still support **Include snapshot
 
 #### Standalone helper packages
 
-For a manual installation, download **only** the matching package and its `.sha256` file from the same trusted release. Open a terminal in their folder. Review the command for your distribution. The install runs only if the checksum matches. Each helper package has version `1.1.0beta1-1`.
+For a manual installation, download **only** the matching package and its `.sha256` file from the same trusted release. Open a terminal in their folder. Review the command for your distribution. The install runs only if the checksum matches. Each helper package has version `1.1.0beta2-1`.
 
 **Arch Linux and CachyOS**
 
 ```sh
-file=disklens-admin-1.1.0beta1-1-x86_64.pkg.tar.zst
+file=disklens-admin-1.1.0beta2-1-x86_64.pkg.tar.zst
 sha256sum -c "$file.sha256" && sudo pacman -U --needed "./$file"
 ```
 
 **Debian, Ubuntu and Linux Mint**
 
 ```sh
-file=disklens-admin_1.1.0beta1-1_amd64.deb
+file=disklens-admin_1.1.0beta2-1_amd64.deb
 sha256sum -c "$file.sha256" && sudo dpkg --refuse-downgrade --install "./$file"
 ```
 
 **Fedora with DNF 5**
 
 ```sh
-file=disklens-admin-1.1.0beta1-1.x86_64.rpm
+file=disklens-admin-1.1.0beta2-1.x86_64.rpm
 sha256sum -c "$file.sha256" && sudo dnf '--disablerepo=*' install --no-allow-downgrade "./$file"
 ```
 
 **Bazzite and Fedora Atomic**
 
 ```sh
-file=disklens-admin-1.1.0beta1-1.x86_64.rpm
+file=disklens-admin-1.1.0beta2-1.x86_64.rpm
 sha256sum -c "$file.sha256" && sudo rpm-ostree install --cache-only "./$file"
 ```
 
@@ -631,14 +633,16 @@ For 1.0.0, a Debian 13.8 virtual machine with an X11 desktop and a local user se
 Put the AppImage and its matching SHA-256 file in the same directory. Verify the download, make the launcher executable if necessary, and run it as your normal desktop user.
 
 ```sh
-sha256sum -c DiskLens-1.1.0beta1-x86_64.AppImage.sha256
-chmod +x DiskLens-1.1.0beta1-x86_64.AppImage
-./DiskLens-1.1.0beta1-x86_64.AppImage
+sha256sum -c DiskLens-1.1.0beta2-x86_64.AppImage.sha256
+chmod +x DiskLens-1.1.0beta2-x86_64.AppImage
+./DiskLens-1.1.0beta2-x86_64.AppImage
 ```
 
 If you manage AppImages with Gear Lever, give it a copy of the AppImage to keep the original download alongside its checksum. Update the **iruixos DiskLens** entry. If you still see a separate **DiskLens** entry from before the rename, check that it points to the older AppImage before removing it in Gear Lever. The bundled helper is optional and requires a separate installation through [Settings](#installing-the-admin-helper).
 
 The AppImage normally mounts its bundled files through FUSE before DiskLens starts. If FUSE is unavailable, you can [run with temporary extraction](#checking-your-desktop) or use the native build. Both use the same read-only scanner.
+
+DiskLens supplies the themed window icon on X11 and on Wayland desktops that support the [XDG toplevel icon protocol](https://wayland.app/protocols/xdg-toplevel-icon-v1). The desktop decides where to display it. On other Wayland desktops, integrating the AppImage with your application menu can help the desktop find its icon. DiskLens does not install a launcher on startup.
 
 ### AppImage updates
 
@@ -650,17 +654,29 @@ On the first launch of a writable AppImage, choose **Manual only** or **Enable a
 
 ![Update interval and pre-release controls](docs/update-settings.png)
 
-Updates come from [GitHub Releases](https://github.com/iruixos/DiskLens/releases). While the public repository or a suitable signed release is unavailable, automatic checks stay quiet. A manual check reports the outcome. No GitHub account is needed. The desktop and scanner can run offline.
+Updates come from [GitHub Releases](https://github.com/iruixos/DiskLens/releases). While a suitable signed release is unavailable, automatic checks stay quiet. A manual check reports the outcome. No GitHub account is needed. The desktop and scanner can run offline.
 
 A newer matching AppImage downloads in the background. After verification the version pulses until you decide to install. **Reduce motion** uses a steady dot and underline. The restart dialog waits while DiskLens is minimized, another dialog is open, or a scan or authorization request is in progress. **Later** keeps the verified download. Select the version to return. Turning off **Include pre-releases** cancels the current preview offer and discards that pending preview. A normal quit leaves the installed version unchanged.
 
-The [progress display](docs/update-progress.png) and restart example below use temporary test builds. Install Alpha 3 or later manually before using this feature.
+The [progress display](docs/update-progress.png) and restart example below use temporary test builds. If you have a version earlier than 0.10.0alpha3, [install the AppImage manually](#running-the-appimage) first.
 
 ![Verified update with Later and Restart and install](docs/update-ready.png)
 
 **Restart & install clears in-memory results**, including comparisons and administrator results. DiskLens reopens at **Ready to scan** in standard mode, with no scan started. The confirmation contains the new version and the notes included with that build. It appears once.
 
 ![Confirmation with scrollable offline release notes](docs/update-installed.png)
+
+#### Choosing an AppImage version
+
+From 1.1.0 Beta 2, select the version in the footer and choose **Choose version…**. The list shows up to ten compatible, signed builds other than the installed one. **Latest stable** appears first when available. Turn on **Include pre-releases** in the update window to see early builds too. If GitHub returns only part of the list, use **Refresh** to try again. **Back** keeps any update already waiting for you.
+
+![Version picker with the latest stable release selected](docs/update-versions.png)
+
+Select a version and choose **Prepare downgrade** or **Prepare update**. DiskLens rechecks the release and verifies the AppImage. **Later** leaves the running version and update channel unchanged. **Restart & downgrade** or **Restart & install** replaces the current copy at its existing path and clears the current scan. Older releases may lack recent fixes or ignore newer settings.
+
+![Verified downgrade awaiting restart](docs/update-downgrade.png)
+
+**Finishing a beta cycle.** A newer stable release takes priority during normal checks from a pre-release. Installing stable from a pre-release automatically turns off **Include pre-releases**, whether you downgrade or update to the final release. Choosing a stable build explicitly also turns it off. This setting applies to all copies that share your update preferences. Your automatic check schedule stays the same, so a newer stable version may be offered again. Opt back in when you want to test another beta. Simply turning the option off leaves the installed version in place.
 
 Keep the AppImage executable and writable in a directory you own, such as `~/Applications`. In-app installation needs Python 3.10 or later, OpenSSL 3, trusted HTTPS certificates and a filesystem that supports atomic exchange. Use manual updates if the file is managed by another tool or your environment cannot replace it. Source and native installs always use their normal manual upgrade path. The [optional admin helper](#installing-the-admin-helper) is a separate system package.
 
@@ -671,20 +687,20 @@ See [publishing, signature verification and recovery](UPDATES.md) for the releas
 Run this from a terminal in your desktop session. The dashboard should appear once, close on its own and print a line ending in `dashboard rendered`. The check skips preferences, starts no scan and requests no administrator access.
 
 ```sh
-./DiskLens-1.1.0beta1-x86_64.AppImage --check-compatibility
+./DiskLens-1.1.0beta2-x86_64.AppImage --check-compatibility
 ```
 
 If the launcher reports a FUSE error, try the same image with temporary extraction. To open DiskLens normally this way, omit the final `--check-compatibility` flag.
 
 ```sh
-./DiskLens-1.1.0beta1-x86_64.AppImage --appimage-extract-and-run --check-compatibility
+./DiskLens-1.1.0beta2-x86_64.AppImage --appimage-extract-and-run --check-compatibility
 ```
 
 The helper field reports the selected package manager and setup path. This check does not install a package, request authorization or test a protected scan. The platform field reports `wayland` or `xcb` (X11 or XWayland). On a machine without a display, `QT_QPA_PLATFORM=offscreen` checks rendering in memory only. If the check fails, include its terminal output and your distribution and desktop versions in a bug report. You can omit personal information and paths. `--version` alone skips the display and protection checks.
 
 ## Running the native Linux build
 
-The 1.1.0beta1 native package targets x86-64 Linux. It uses system Qt 6.8 or newer (Widgets, D-Bus, SVG and your desktop platform plugin), libSM, libICE, libseccomp, glibc 2.38 or newer and a libstdc++ providing `GLIBCXX_3.4.31`. The kernel must allow Landlock ABI 3 or newer and seccomp filters. The desktop program runs directly. You can optionally install the bundled administrator helper from Settings on the [supported distributions](#installing-the-admin-helper).
+The 1.1.0beta2 native package targets x86-64 Linux. It uses system Qt 6.8 or newer (Widgets, D-Bus, SVG and your desktop platform plugin), libSM, libICE, libseccomp, glibc 2.38 or newer and a libstdc++ providing `GLIBCXX_3.4.31`. The kernel must allow Landlock ABI 3 or newer and seccomp filters. The desktop program runs directly. You can optionally install the bundled administrator helper from Settings on the [supported distributions](#installing-the-admin-helper).
 
 Extract the native archive and run the executable from the extracted directory.
 
@@ -697,6 +713,8 @@ If no window appears, run `./disklens` in a terminal and read any startup errors
 ## Building from source
 
 Use a C++20 compiler with `std::jthread`, GNU Make, pkg-config, Linux userspace headers, Qt 6 development packages for Widgets, D-Bus and SVG, Qt's resource compiler, and development files for libseccomp, libSM and libICE. The tests also use Qt Test, the Qt offscreen platform plugin and Python 3.11 or newer.
+
+For the Qt 6.8 Wayland icon support, install the matching Qt Base private headers, Wayland client development files, `wayland-scanner` and the Wayland protocols package containing `xdg-toplevel-icon-v1.xml`. The Debian 13 portable build requires these at build time. Other Qt versions use their own platform plugin for window icons.
 
 ```sh
 make -j3
@@ -717,7 +735,7 @@ If Qt's resource compiler is installed in a different directory, pass `RCC=/path
 `make release` runs the tests and packages the native executable, an archive with documentation and the source ZIP. Each packaging command updates `dist/<version>/SHA256SUMS` using the version reported by `build/disklens`. To verify the current build from the project root, run the following command.
 
 ```sh
-(cd dist/1.1.0beta1 && sha256sum -c SHA256SUMS)
+(cd dist/1.1.0beta2 && sha256sum -c SHA256SUMS)
 ```
 
 The desktop entry and icon in `assets/` are available to distribution packagers.
@@ -732,7 +750,7 @@ Prepare the Debian root once outside the source tree. For example, on a Debian m
 
 ```sh
 tools=build-essential,pkg-config,python3,openssl,ca-certificates,binutils,libseccomp-dev,libsm-dev,libice-dev,libsystemd-dev,dpkg-dev,rpm,libarchive-tools,xz-utils
-qt=qt6-base-dev,qt6-base-dev-tools,qt6-qpa-plugins,qt6-svg-dev,qt6-svg-plugins,qt6-wayland,qmake6
+qt=qt6-base-dev,qt6-base-private-dev,qt6-base-dev-tools,qt6-qpa-plugins,qt6-svg-dev,qt6-svg-plugins,qt6-wayland,qmake6,libwayland-dev,libwayland-bin,libffi-dev,wayland-protocols
 desktop=fontconfig,fonts-dejavu-core,libegl1,libgl1,libopengl0,libgles2,dbus-daemon,desktop-file-utils,squashfs-tools
 mmdebstrap --mode=unshare --variant=minbase --architectures=amd64 \
   --include="$tools,$qt,$desktop" trixie disklens-debian13.tar https://deb.debian.org/debian
@@ -751,7 +769,7 @@ From a fresh DiskLens source tree on the Arch host, build and verify the release
 ```sh
 DEBIAN_ROOT="$HOME/.cache/disklens-debian13" PORTABLE_JOBS=3 make -j3 portable
 python3 -B packaging/appimage/component_sources.py --cache "$HOME/.cache/disklens-sources" --fetch
-(cd dist/1.1.0beta1 && sha256sum -c SHA256SUMS)
+(cd dist/1.1.0beta2 && sha256sum -c SHA256SUMS)
 make test-release
 ```
 
@@ -774,7 +792,7 @@ CXXFLAGS='-O2 -g0 -march=x86-64 -mtune=generic' make -j3 PORTABLE=1 appimage
 For other trusted library sets, provide directories containing matching copies of `ld-linux-x86-64.so.2`, `libc.so.6` and `libm.so.6`. Include that system’s graphics and Fontconfig libraries to test them too.
 
 ```sh
-image=dist/1.1.0beta1/DiskLens-1.1.0beta1-x86_64.AppImage
+image=dist/1.1.0beta2/DiskLens-1.1.0beta2-x86_64.AppImage
 python3 -B tests/compatibility.py "$image" /path/to/runtime/lib/x86_64-linux-gnu
 ```
 

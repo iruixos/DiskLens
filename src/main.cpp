@@ -1,6 +1,7 @@
 #include "window.hpp"
 #include "guard.hpp"
 #include "preference.hpp"
+#include "wayland_icons.hpp"
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QThread>
@@ -93,6 +94,7 @@ int main(int argc,char **argv) {
         lens::applyScale(preference->load().scale);
     QApplication app(argc,argv);
     lens::configureApp();
+    const auto icons=lens::waylandIcons();
     lens::Window window(preference?&*preference:nullptr);
     if (check) return checkDesktop(window);
     window.show();

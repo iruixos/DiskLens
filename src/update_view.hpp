@@ -36,8 +36,8 @@ public:
     QProgressBar *progress;
     QWidget *preferences;
     QCheckBox *automatic,*previews;
-    QComboBox *interval;
-    QPushButton *dismiss,*check,*install,*releases,*enable,*manual;
+    QComboBox *interval,*versions;
+    QPushButton *dismiss,*check,*install,*releases,*enable,*manual,*choose,*refresh,*prepare;
     bool installing=false;
 };
 

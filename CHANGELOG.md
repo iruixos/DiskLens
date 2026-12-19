@@ -1,5 +1,16 @@
 # DiskLens release notes
 
+## 1.1.0beta2
+
+**Return to stable from the app.** Select the DiskLens version in the footer, open **Choose version…** and select **Latest stable**. Choose **Prepare downgrade** to download and verify the AppImage. When you’re ready to clear the current scan results, choose **Restart & downgrade**. You can also choose **Later**.
+
+- **Finish a beta cycle.** Installing stable from a pre-release turns off **Include pre-releases**, including when you upgrade to the final release. Your automatic check schedule stays the same. You can opt back in for a future beta.
+- **Choose another version.** The list shows compatible, signed releases. Enable **Include pre-releases** to see early builds too. If GitHub returns an incomplete list, use **Refresh** to try again.
+- **A smoother header.** The artwork fades in beside the DiskLens name and the admin badge across all seven themes.
+- **DiskLens window icons.** The portable build sends the themed DiskLens logo to Wayland desktops that support window icons. Your desktop controls where icons appear.
+
+This is a pre-release. Version switching requires a writable AppImage. It leaves the optional system admin helper in place. Older versions may lack newer fixes and features.
+
 ## 1.1.0beta1
 
 **Choose which drives appear in your results.** After scanning two or more drives, open **Drives** in the results toolbar. Uncheck a drive to hide it from every tab. Choose **Show all** to bring it back. DiskLens keeps the original scan in memory, so you can change your selection without scanning again or authorizing another admin scan.

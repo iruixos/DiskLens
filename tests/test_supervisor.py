@@ -1,5 +1,6 @@
 """Boundaries between the panel, independent AppImage process and release signer."""
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 import fcntl
 import json
 import os
@@ -13,14 +14,15 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'packaging/updater'))
 import supervisor
 from installation import clean_env, command
-from releases import Release, UpdateError
+from releases import Choice, Release, UpdateError, VersionList, order
 sys.path.pop(0)
 
 
 class SessionTests(unittest.TestCase):
     def setUp(self):
         self.item = Release('1.2.4', 1, 60, 'a'*64, 'DiskLens-1.2.4-x86_64-v3.AppImage')
-        self.install = Mock(release=self.item)
+        self.install = Mock(release=self.item, selected=None, current=order('1.2.3', 2),
+                            info={'channel': 'stable'}, choices={})
         self.install.check.return_value = self.item
         self.started = dict(type='started', version='1.2.3', revision=2)
         home = tempfile.TemporaryDirectory()
@@ -88,6 +90,109 @@ class SessionTests(unittest.TestCase):
         with patch.dict(os.environ, env, clear=True):
             self.assertEqual(command(image), [str(image), '--appimage-extract-and-run'])
             self.assertEqual(clean_env(), {'HOME': '/home/user'})
+
+    def test_manual_switch_has_distinct_approval_and_stable_tag(self):
+        self.install.info['channel'] = 'preview'
+        self.install.current = order('1.3.0beta2', 1)
+        older = replace(self.item, source_tag='release-1.2.4')
+        selected = Choice(older, False)
+        self.install.list_versions.return_value = VersionList([selected], 'offline')
+        self.install.release, self.install.selected = older, selected
+        browse = dict(type='versions', refresh=True)
+        choose = dict(type='select', id=older.digest)
+        for bad in (self.approve, dict(type='switch', id='0'*64), dict(type='switch', id=older.digest, url='bad')):
+            refused, _ = self.session(self.started, browse, choose, bad)
+            self.assertIsNone(refused.confirmed)
+        self.install.prepare.assert_not_called()
+        approved, messages = self.session(self.started, browse, choose, dict(type='switch', id=older.digest))
+        self.assertEqual([m['type'] for m in messages], ['hello', 'versions', 'ready', 'quit'])
+        self.assertEqual(messages[1]['warning'], 'offline')
+        self.assertTrue(messages[1]['items'][0]['downgrade'])
+        self.assertFalse(messages[2]['prerelease'])
+        self.assertTrue(messages[2]['leave_previews'])
+        self.assertIsNotNone(approved.confirmed)
+        self.assertFalse(self.path.exists())
+
+    def test_normal_install_cannot_downgrade_or_authorize_a_switch(self):
+        self.install.current = order('1.3.0beta2', 1)
+        for kind in ('install', 'switch'):
+            session, messages = self.session(self.started, dict(self.approve, type=kind))
+            self.assertIsNone(session.confirmed)
+            self.assertEqual(messages[-1]['type'], 'error')
+        self.install.prepare.assert_not_called()
+
+    def test_transition_disables_previews_before_launch_and_preserves_schedule(self):
+        enabled = dict(self.auto, interval=24, include_prereleases=True)
+        with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.home)):
+            for manual in (False, True):
+                supervisor.save_choices(enabled)
+                self.install.info['channel'] = 'preview'
+                self.install.release = replace(self.item, source_tag='older') if manual else self.item
+                self.install.selected = Choice(self.install.release, False) if manual else None
+                def check(install, result):
+                    self.assertEqual(result, 'updated')
+                    self.assertEqual(supervisor.load_choices()[0], dict(enabled, include_prereleases=False))
+                    return 'started'
+                with patch('supervisor.launch', side_effect=check) as launch:
+                    self.assertEqual(supervisor.restart(self.install), 0)
+                    launch.assert_called_once()
+
+    def test_staying_on_same_channel_keeps_preference(self):
+        enabled = dict(self.auto, include_prereleases=True)
+        with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.home)), patch('supervisor.launch', return_value='started'):
+            supervisor.save_choices(enabled)
+            for source, tag in (('stable', None), ('stable', 'test'), ('preview', 'test')):
+                self.install.info['channel'] = source
+                self.install.release = replace(self.item, source_tag=tag)
+                self.assertEqual(supervisor.restart(self.install), 0)
+                self.assertEqual(supervisor.load_choices()[0], enabled)
+
+    def test_profile_or_swap_failure_keeps_the_previous_channel(self):
+        self.install.info['channel'] = 'preview'
+        self.install.image = self.home / 'DiskLens.AppImage'
+        self.install.image.touch(mode=0o700)
+        self.install.original = self.install.image.stat()
+        self.install.check_dirs.side_effect = UpdateError('changed')
+        enabled = dict(self.auto, include_prereleases=True)
+        with (patch.dict(os.environ, XDG_CONFIG_HOME=str(self.home)),
+              patch('supervisor.launch') as launch, patch('builtins.print')):
+            supervisor.save_choices(enabled)
+            with patch('supervisor.write_choices', side_effect=OSError()):
+                self.assertEqual(supervisor.restart(self.install), 1)
+            self.install.swap.assert_not_called()
+            self.assertEqual(supervisor.load_choices()[0], enabled)
+            self.install.swap.side_effect = UpdateError('changed')
+            self.assertEqual(supervisor.restart(self.install), 1)
+            self.assertEqual(supervisor.load_choices()[0], enabled)
+            launch.assert_not_called()
+
+    def test_failed_start_does_not_undo_another_windows_edits(self):
+        enabled = dict(self.auto, include_prereleases=True)
+        newer = dict(self.auto, interval=1)
+        self.install.info['channel'] = 'preview'
+        def fail_or_recover(install, result):
+            if result == 'updated':
+                self.assertFalse(supervisor.load_choices()[0]['include_prereleases'])
+                supervisor.save_choices(newer)
+                return 'failed'
+            return 'started'
+        with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.home)), patch('supervisor.launch', side_effect=fail_or_recover):
+            supervisor.save_choices(enabled)
+            self.install.image_fd = os.open(os.devnull, os.O_RDONLY)
+            self.assertEqual(supervisor.restart(self.install), 0)
+            self.install.restore.assert_called_once()
+            self.assertEqual(supervisor.load_choices()[0], newer)
+
+    def test_changed_picker_consent_cancels_the_list(self):
+        def change(**kwargs):
+            supervisor.save_choices(self.auto)
+            return VersionList([Choice(self.item, True)], '')
+        self.install.list_versions.side_effect = change
+        self.install.choices = {self.item.digest: Choice(self.item, True)}
+        session, messages = self.session(self.started, dict(type='versions', refresh=False))
+        self.assertEqual(messages[-1], dict(type='preferences_changed', preferences=self.auto))
+        self.assertFalse(self.install.choices)
+        self.assertIsNone(session.confirmed)
 
     def test_failed_launch_and_slow_launch_are_distinct(self):
         with patch('supervisor.launch', return_value='waiting'):

@@ -98,25 +98,32 @@ def save_choices(value, previous=None, *, initial=False):
     """Merge edits against the latest profile shared by all copies of the app."""
     require(valid_choices(value) and (previous is None or valid_choices(previous)))
     with locked_profile() as path:
-        try:
-            config_file(path)
-        except FileNotFoundError:
-            pass
         if previous is not None:
             current, _ = load_choices()
             # Manual only is an explicit decision even when it's also the
             # default shown in a second, still-open first-launch dialog.
             value = {k: value[k] if value[k] != previous[k] or (initial and k == 'automatic')
                      else current[k] for k in current}
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
-            try:
-                out.write((json.dumps(value, sort_keys=True) + '\n').encode())
-                out.flush()
-                os.fsync(out.fileno())
-                os.replace(out.name, path)
-            finally:
-                Path(out.name).unlink(missing_ok=True)
+        write_choices(path, value)
         return value
+
+
+def write_choices(path, value):
+    """Replace the profile while holding locked_profile and identify our own edit."""
+    try:
+        config_file(path)
+    except FileNotFoundError:
+        pass
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        try:
+            out.write((json.dumps(value, sort_keys=True) + '\n').encode())
+            out.flush()
+            os.fsync(out.fileno())
+            saved = os.fstat(out.fileno())
+            os.replace(out.name, path)
+            return saved
+        finally:
+            Path(out.name).unlink(missing_ok=True)
 
 
 def acknowledge(info):
@@ -165,19 +172,46 @@ def launch(install, result):
         os.close(read)
 
 
+def preview_target(install):
+    # Historical stable downloads also use tag URLs. The picker verifies
+    # their channel against the signed Latest release before offering them.
+    if install.selected is not None:
+        return install.selected.prerelease
+    return install.release.source_tag is not None
+
+
+def leave_previews(install):
+    return not preview_target(install) and (install.info['channel'] == 'preview' or install.selected is not None)
+
+
 def restart(install):
+    saved = None
     try:
         # Another window may have opted out while this desktop was closing.
         # Serialize a preview exchange with that choice across install paths.
-        preview = install.release.source_tag is not None
-        with locked_profile() if preview else nullcontext():
+        preview = preview_target(install)
+        stable = leave_previews(install)
+        with locked_profile() if preview or stable else nullcontext() as path:
             if preview and not load_choices()[0]['include_prereleases']:
                 install.check_dirs()
                 install.check_original()
                 install.finish()  # No exchange took place. End the prepared trial.
                 install.discard_preview(install.release)
                 raise UpdateError('channel')
-            install.swap()
+            if stable:
+                # Persist the opt-out before the stable image becomes visible,
+                # including to another launch from the same path.
+                previous, _ = load_choices()
+                if previous['include_prereleases']:
+                    saved = write_choices(path, dict(previous, include_prereleases=False))
+            try:
+                install.swap()
+            except (OSError, UpdateError, ValueError):
+                # A directory sync can fail after exchange. Only restore
+                # preview consent if the original is actually back in place.
+                if saved is not None and os.path.samestat(install.original, regular(install.image)):
+                    write_choices(path, previous)
+                raise
         status = launch(install, 'updated')
         if status == 'started':
             try:
@@ -188,6 +222,14 @@ def restart(install):
                 print('DiskLens started but could not finalize its update record.', file=sys.stderr)
         elif status == 'failed':
             install.restore()
+            if saved is not None:
+                try:
+                    with locked_profile() as path:
+                        # Another running copy may have saved a newer choice.
+                        if os.path.samestat(saved, path.lstat()):
+                            write_choices(path, previous)
+                except (OSError, UpdateError):
+                    print('DiskLens restored the AppImage. Please review update preferences.', file=sys.stderr)
             # The restored file is again the original, currently locked inode.
             os.close(install.image_fd)
             return int(launch(install, 'restored') == 'failed')
@@ -229,8 +271,10 @@ class Session:
 
     def invalidate(self, choices):
         item = self.install.release
-        self.install.release = None
-        if item and item.source_tag is not None and not choices['include_prereleases']:
+        preview = item and preview_target(self.install)
+        self.install.release = self.install.selected = None
+        self.install.choices.clear()
+        if preview and not choices['include_prereleases']:
             try:
                 self.install.discard_preview(item)
             except (OSError, UpdateError):
@@ -245,6 +289,12 @@ class Session:
         self.invalidate(latest)
         self.send('preferences_changed', preferences=latest)
         return True
+
+    def describe(self, choice):
+        item = choice.release
+        return dict(version=item.version, revision=item.revision, id=item.digest,
+                    prerelease=choice.prerelease, latest=item.source_tag is None,
+                    downgrade=item.number < self.install.current)
 
     def serve(self):
         try:
@@ -283,6 +333,24 @@ class Session:
                             self.choices = value
                             first = False
                             self.send('saved', preferences=value)
+                        elif kind == 'versions' and set(msg) == {'type', 'refresh'}:
+                            if self.preferences_changed():
+                                continue
+                            require(type(msg['refresh']) is bool)
+                            choices = self.install.list_versions(
+                                include_prereleases=self.choices['include_prereleases'], refresh=msg['refresh'])
+                            if not self.preferences_changed():
+                                self.send('versions', warning=choices.warning,
+                                          items=[self.describe(choice) for choice in choices])
+                        elif kind == 'select' and set(msg) == {'type', 'id'}:
+                            if self.preferences_changed():
+                                continue
+                            require(type(msg['id']) is str, 'selection')
+                            self.install.select(msg['id'], self.progress,
+                                                include_prereleases=self.choices['include_prereleases'])
+                            if not self.preferences_changed():
+                                self.send('ready', selected=True, leave_previews=leave_previews(self.install),
+                                          **self.describe(self.install.selected))
                         elif kind == 'check' and set(msg) == {'type', 'automatic'}:
                             # A second copy may have disabled an automatic check.
                             if self.preferences_changed():
@@ -296,15 +364,19 @@ class Session:
                                 continue
                             if release:
                                 self.send('ready', version=release.version, revision=release.revision,
-                                          prerelease=release.source_tag is not None, id=release.digest)
+                                          prerelease=release.source_tag is not None, id=release.digest,
+                                          leave_previews=leave_previews(self.install))
                             else:
                                 self.send('current')
-                        elif kind == 'install':
+                        elif kind in ('install', 'switch'):
                             if self.preferences_changed():
                                 continue
                             item = self.install.release
                             require(item and set(msg) == {'type', 'id'} and msg.get('id') == item.digest, 'changed')
-                            require(item.source_tag is None or load_choices()[0]['include_prereleases'], 'channel')
+                            # The automatic-update handshake cannot approve a downgrade.
+                            require((kind == 'switch') == (self.install.selected is not None), 'selection')
+                            require(kind == 'switch' or item.number > self.install.current, 'downgrade')
+                            require(not preview_target(self.install) or load_choices()[0]['include_prereleases'], 'channel')
                             self.install.prepare()
                             self.confirmed = time.monotonic()
                             self.send('quit', id=item.digest)
@@ -314,10 +386,10 @@ class Session:
                     except PreferencesChanged:
                         continue
                     except UpdateError as exc:
-                        self.send('error', code=str(exc))
+                        self.send('versions' if kind == 'versions' else 'error', code=str(exc))
                     except (ValueError, OSError, TypeError, RecursionError) as exc:
                         print(f'DiskLens update error ({type(exc).__name__}).', file=sys.stderr)
-                        self.send('error', code='storage')
+                        self.send('versions' if kind == 'versions' else 'error', code='storage')
         except (ValueError, UpdateError, OSError, RecursionError):
             pass
         finally:

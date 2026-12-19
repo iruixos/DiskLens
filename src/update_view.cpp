@@ -171,6 +171,12 @@ UpdateDialog::UpdateDialog(QWidget *owner):QDialog(owner) {
     body->setAlignment(Qt::AlignTop);
     description=line("updateDescription");
     body->addWidget(description);
+    versions=new QComboBox;
+    versions->setObjectName("updateVersions");
+    versions->setAccessibleName("Verified DiskLens versions");
+    versions->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    versions->setMaxVisibleItems(10);
+    body->addWidget(versions);
     progress=new QProgressBar;
     progress->setObjectName("updateProgress");
     progress->setAccessibleName("Downloading DiskLens");
@@ -201,11 +207,13 @@ UpdateDialog::UpdateDialog(QWidget *owner):QDialog(owner) {
     options->addLayout(schedule);
     previews=new QCheckBox("Include pre-releases");
     previews->setObjectName("includePrereleases");
-    previews->setToolTip("Also check for signed previews such as alpha, beta and release candidates.");
+    previews->setToolTip("Receive signed early builds. Returning from a pre-release to stable turns this off.");
     options->addWidget(previews);
     body->addWidget(card);
     warning=line("updateWarning");
     body->addWidget(warning);
+    releases=action("openReleases","Open releases");
+    body->addWidget(releases,0,Qt::AlignLeft);
     privacy=line("updatePrivacy");
     body->addWidget(privacy);
     scroll->setWidget(content);
@@ -214,14 +222,17 @@ UpdateDialog::UpdateDialog(QWidget *owner):QDialog(owner) {
     dismiss=action("dismissUpdates","Close");
     manual=action("manualUpdates","Manual only");
     enable=action("enableUpdates","Enable automatic checks");
-    releases=action("openReleases","Open releases");
+    choose=action("chooseVersion","Choose version…");
+    refresh=action("refreshVersions","Refresh");
+    prepare=action("prepareVersion","Prepare update");
     check=action("checkUpdates","Check for updates");
     install=action("installUpdate","Restart && install");
     install->setAccessibleName("Restart and install");
+    buttons->addWidget(choose);
+    buttons->addWidget(refresh);
     buttons->addStretch();
-    for (auto button:{dismiss,manual,releases,check,enable,install}) buttons->addWidget(button);
+    for (auto button:{dismiss,manual,check,enable,install,prepare}) buttons->addWidget(button);
     layout->addLayout(buttons);
-    connect(dismiss,&QPushButton::clicked,this,&QDialog::reject);
 }
 
 void UpdateDialog::reject() {

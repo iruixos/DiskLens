@@ -30,6 +30,9 @@ history = re.findall(r'^## (\S+)$', (ROOT / 'CHANGELOG.md').read_text(), re.MULT
 BASE = max((v for v in history if releases.VERSION.fullmatch(v)
             and releases.order(v, 1) < releases.order(PREVIEW, 1)),
            key=lambda v: releases.order(v, 1), default='0.0.0')
+PRIOR = max((v for v in history if releases.VERSION.fullmatch(v) and releases.channel_for(v) == 'stable'
+             and releases.order(v, 1) < releases.order(PREVIEW, 1)),
+            key=lambda v: releases.order(v, 1), default='0.0.0')
 
 # Exercise the normal HTTPS redirect and bounded response path, replacing only
 # the connection at its network boundary with a local HTTP response.
@@ -145,10 +148,9 @@ def make_release(src, version):
         'from build import stage_updates, identity, build_image, RUNTIME; '
         'app=Path("AppDir"); info=stage_updates(app,"x86_64"); '
         'build_image(app,RUNTIME,Path(sys.argv[1]),identity(info))', image, cwd=src, stdout=subprocess.DEVNULL)
-    if version != BASE:
-        run(sys.executable, '-B', 'sign_updates.py', 'create', '--key', src.parent / 'test.key',
-            '--passphrase-file', src.parent / 'password', '--out', out, image, cwd=src, stdout=subprocess.DEVNULL)
-        run(sys.executable, '-B', 'sign_updates.py', 'verify', '--out', out, image, cwd=src, stdout=subprocess.DEVNULL)
+    run(sys.executable, '-B', 'sign_updates.py', 'create', '--key', src.parent / 'test.key',
+        '--passphrase-file', src.parent / 'password', '--out', out, image, cwd=src, stdout=subprocess.DEVNULL)
+    run(sys.executable, '-B', 'sign_updates.py', 'verify', '--out', out, image, cwd=src, stdout=subprocess.DEVNULL)
     return image
 
 
@@ -179,8 +181,9 @@ def exercise(work, images, screenshots, fuse):
         for row in proc.stdout.splitlines():
             if row.startswith(b'PNG ') and screenshots:
                 _, key, payload = row.split(b' ')
-                assert key in (b'update-choice', b'update-ready', b'update-installed', b'update-settings', b'update-progress')
-                if version in ('', VERSION):
+                assert key in (b'update-choice', b'update-ready', b'update-installed', b'update-settings',
+                               b'update-progress', b'update-versions', b'update-downgrade')
+                if version in ('', VERSION) or key in (b'update-versions', b'update-downgrade'):
                     (screenshots / (key.decode() + '.png')).write_bytes(base64.b64decode(payload))
             else:
                 trace.append(row.decode(errors='replace'))
@@ -257,6 +260,33 @@ def exercise(work, images, screenshots, fuse):
     choices(False)
     assert not scenario('idle', 'QUIET')  # success notice appears once
 
+    # Only a verified, explicitly confirmed choice can go back to stable.
+    # Use a different installed path, preserving the automatic-update trial below.
+    upgraded = image
+    image = apps / 'Return to stable.AppImage'
+    original = install(PREVIEW)
+    publish(PRIOR)
+    extra = BASE if BASE != PRIOR else ''
+    if extra:
+        publish(extra, 'preview', releases.release_label(extra, 1))
+    choices(False)
+    log = scenario('pick-back', 'UNCHANGED', PRIOR)
+    assert '.AppImage' not in log
+    same(original)
+    choices(early=True)
+    log = scenario('pick-later', 'DEFERRED', PRIOR, PILOT_OTHER=extra)
+    assert '/releases.atom' in log and '.AppImage' in log
+    assert json.loads(profile.read_text())['include_prereleases']
+    same(original)
+    log = scenario('pick-stable', 'UPDATED', PRIOR, PILOT_OTHER=extra)
+    assert '.AppImage' not in log and '/releases.atom' in log
+    same(sha256(images[PRIOR].read_bytes()).digest())
+    assert json.loads(profile.read_text()) == dict(automatic=True, interval=6, include_prereleases=False)
+    log = scenario('schedule', 'SCHEDULE', PILOT_SHOTS='')
+    assert '.atom' not in log and '.AppImage' not in log
+    image = upgraded
+    choices(False)
+
     # Stable uses GitHub Latest. A bad signature cannot produce an executable.
     publish(STABLE)
     signature = home / 'release/updates-v1.json.sig'
@@ -270,8 +300,10 @@ def exercise(work, images, screenshots, fuse):
     assert f'/download/release-{STABLE}/' in log and '.atom' not in log
     scenario('minimized', 'LATER', STABLE)
     before = sha256(image.read_bytes()).digest()
+    choices(early=True)
     scenario('rollback', 'RESTORED', STABLE, PILOT_FAIL=STABLE)
     same(before)
+    assert json.loads(profile.read_text())['include_prereleases']
     choices(False)
     scenario('quarantine', 'HANDLED')
     same(before)
@@ -285,17 +317,18 @@ def exercise(work, images, screenshots, fuse):
             log = scenario('defer', 'LATER', STABLE)
             assert f'/download/release-{STABLE}/' in log and '.atom' not in log
             same(original)
-        choices()
+        choices(early=start == PREVIEW)
         log = scenario('install', 'UPDATED', STABLE)
         assert '/latest/download/updates-v1.json' in log and '.atom' not in log
         if start == PREVIEW:
             assert '.AppImage' not in log  # reuse the verified stable download
+            assert json.loads(profile.read_text()) == dict(automatic=True, interval=6, include_prereleases=False)
         same(sha256(images[STABLE].read_bytes()).digest())
         choices(False)
         assert not scenario('idle', 'QUIET')
         same(sha256(images[STABLE].read_bytes()).digest())
     assert not list(apps.glob('.disklens-*/partial'))
-    print("AppImage consent, schedules, discovery, defer, update, restart, rollback and quarantine passed.")
+    print("AppImage consent, schedules, picker, downgrade, stable opt-out, restart, rollback and quarantine passed.")
 
 
 if __name__ == '__main__':
@@ -308,5 +341,5 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='disklens-pilot-') as tmp:
         work = Path(tmp)
         src = prepare(work)
-        images = {v: make_release(src, v) for v in (BASE, PREVIEW, STABLE)}
+        images = {v: make_release(src, v) for v in dict.fromkeys((BASE, PREVIEW, STABLE, PRIOR))}
         exercise(work, images, args.screenshots, args.fuse)

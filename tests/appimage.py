@@ -76,7 +76,9 @@ def verify(image, *, with_admin=False, build=run.BUILD):
                 assert (licences / "common-licenses" / name).read_bytes() == (run.BUILD.parent / "assets/licenses" / name).read_bytes()
         assert (app / ".DirIcon").is_file() and (app / "disklens.desktop").is_file()
         entry = (app / "disklens.desktop").read_text().splitlines()
-        assert "Name=iruixos DiskLens" in entry
+        assert {"Name=iruixos DiskLens", "Icon=disklens", "StartupWMClass=disklens"} <= set(entry)
+        assert (app / ".DirIcon").read_bytes() == (run.BUILD.parent / "assets/disklens.svg").read_bytes()
+        assert (app / "usr/share/icons/hicolor/scalable/apps/disklens.svg").samefile(app / ".DirIcon")
         version = subprocess.check_output([app / "AppRun", "--version"], env=env)
         assert "X-AppImage-Version=" + version.decode().split()[1] in entry
         assert version == subprocess.check_output([image, "--appimage-extract-and-run", "--version"], env=env)

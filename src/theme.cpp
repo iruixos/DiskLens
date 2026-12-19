@@ -235,11 +235,11 @@ void apply(Theme id) {
     QPushButton#backToResults:hover { background:palette(button); }
     QPushButton#backToResults:focus { border-color:@focus; }
     QPushButton#settings::menu-indicator { image:none; width:0; }
-    QPushButton#installUpdate, QPushButton#enableUpdates,
+    QPushButton#installUpdate, QPushButton#enableUpdates, QPushButton#prepareVersion,
     QPushButton#scan, QPushButton#startTarget, QPushButton#applyProfile, QPushButton#saveSettings, QPushButton#applyFilters { background:@brand; color:palette(window); border:1px solid transparent; padding:10px 17px; }
-    QPushButton#installUpdate:hover, QPushButton#enableUpdates:hover,
+    QPushButton#installUpdate:hover, QPushButton#enableUpdates:hover, QPushButton#prepareVersion:hover,
     QPushButton#scan:hover, QPushButton#startTarget:hover, QPushButton#applyProfile:hover, QPushButton#saveSettings:hover, QPushButton#applyFilters:hover { background:@bright; }
-    QPushButton#installUpdate:disabled, QPushButton#enableUpdates:disabled, QPushButton#applyFilters:disabled { background:palette(button); color:@muted; }
+    QPushButton#installUpdate:disabled, QPushButton#enableUpdates:disabled, QPushButton#prepareVersion:disabled, QPushButton#applyFilters:disabled { background:palette(button); color:@muted; }
     QPushButton#applyFilters:focus { border-color:palette(text); }
     QPushButton#filters, QLabel#filterSummary { color:palette(link); }
     QPushButton#clearFilters { font-size:13px; padding:3px 10px; }
@@ -257,7 +257,7 @@ void apply(Theme id) {
     QPushButton#details, QPushButton#admin, QPushButton#collapse, QPushButton#openTree, QPushButton#openItem, QPushButton#showTree { font-weight:500; font-size:13px; padding:5px 10px; }
     QPushButton#admin:checked { color:@gold; background:@badge; border-color:@gold; }
     QLineEdit:focus, QPushButton:focus, QComboBox:focus, QPlainTextEdit:focus { border-color:@focus; }
-    QPushButton#installUpdate:focus, QPushButton#enableUpdates:focus,
+    QPushButton#installUpdate:focus, QPushButton#enableUpdates:focus, QPushButton#prepareVersion:focus,
     QPushButton#scan:focus, QPushButton#startTarget:focus, QPushButton#saveSettings:focus,
     QPushButton#applyProfile:focus, QPushButton#admin:checked:focus { border-color:palette(text); text-decoration:underline; }
     QPushButton:disabled, QPushButton#scan:disabled, QComboBox:disabled { color:@muted; background:palette(alternate-base); }

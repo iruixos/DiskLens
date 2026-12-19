@@ -172,6 +172,65 @@ static void driveUpdates(lens::Window &window) {
                    "wrong error details");
             return done("HANDLED");
         }
+        if (action=="pick-later" || action=="pick-stable" || action=="pick-back") {
+            auto versions=dialog->findChild<QComboBox*>("updateVersions");
+            const auto other=qEnvironmentVariable("PILOT_OTHER");
+            if (!step) {
+                button->click();
+                insist(named("chooseVersion")->isVisible() && preview->isChecked()==(action!="pick-back"),
+                    "picker missing or wrong channel");
+                named("chooseVersion")->click();
+                ++step;
+                return;
+            }
+            if (step<=2) {
+                if (!named("refreshVersions")->isEnabled()) return;
+                insist(versions->isVisible() && versions->count()==(other.isEmpty()?1:2)
+                    && versions->itemText(0).contains(expected) && versions->itemText(0).contains("Latest stable"),
+                    "wrong version list");
+                insist(!automatic->isVisible() && !named("installUpdate")->isVisible() &&
+                       !window.findChild<QTimer*>("updateStartup")->isActive(),"update during browse");
+                insist(named("prepareVersion")->text()=="Prepare downgrade","missing downgrade warning");
+                if (action=="pick-back") {
+                    named("dismissUpdates")->click();
+                    insist(named("checkUpdates")->isVisible() && !preview->isChecked(),"back changed settings");
+                    return done("UNCHANGED");
+                }
+                if (step==1) {
+                    insist(versions->currentIndex()==0,"latest stable should be first");
+                    capture(dialog,"update-versions");
+                    if (!other.isEmpty()) {
+                        versions->setCurrentIndex(1);
+                        insist(versions->currentText().contains(other) && versions->currentText().contains("Pre-release"),
+                               "earlier beta missing");
+                    }
+                    named("refreshVersions")->click();
+                } else {
+                    insist(versions->currentIndex()==int(!other.isEmpty()),"refresh lost selection");
+                    versions->setCurrentIndex(0);
+                    named("prepareVersion")->click();
+                }
+                ++step;
+                return;
+            }
+            if (step==4) {
+                if (!named("refreshVersions")->isEnabled()) return;
+                named("dismissUpdates")->click();
+                insist(named("installUpdate")->isVisible(),"lost prepared version while browsing");
+                named("dismissUpdates")->click();
+                insist(!dialog->isVisible() && preview->isChecked(),"Later changed profile");
+                return done("DEFERRED");
+            }
+            if (!named("installUpdate")->isVisible()) return;
+            insist(named("installUpdate")->text()=="Restart && downgrade" && preview->isChecked() &&
+                   description->text().contains("Pre-releases will be turned off"),"unsafe switch");
+            capture(dialog,"update-downgrade");
+            if (action=="pick-later") {
+                named("chooseVersion")->click();
+                ++step;
+                return;
+            }
+        }
         if (action=="defer" && !step) {
             button->click();
             named("checkUpdates")->click();

@@ -164,7 +164,15 @@ void ribbons(QPainter &p,qreal left,const Palette &c,bool light) {
         spark(p,{222.-std::fmod(i*291.+i*i*7.3,222-left),std::sin(i*46.3)*73},i%5?c.snapshot:c.ink,1.6+i%5);
 }
 
-void landscape(QPainter &p,QSize size,Theme id,int reserved,bool admin) {
+QPixmap canvas(QSize size,qreal scale) {
+    QPixmap pix(size*scale);
+    pix.setDevicePixelRatio(scale);
+    pix.fill(Qt::transparent);
+    return pix;
+}
+}
+
+void paintHeaderArtwork(QPainter &p,QSize size,Theme id,int reserved,bool admin) {
     const auto &c=theme::palette(id);
     const auto w=size.width(),h=size.height();
     const bool contrast=id==Theme::Contrast;
@@ -174,8 +182,8 @@ void landscape(QPainter &p,QSize size,Theme id,int reserved,bool admin) {
     bg.setColorAt(0,c.page);
     bg.setColorAt(.28,theme::mix(c.page,ground,.17));
     bg.setColorAt(1,ground);
-    p.fillRect(0,0,w,h,bg);
-
+    // Both the banner and the theme thumbnails start on a transparent canvas.
+    // Fade the artwork itself so the diagonal background stays continuous.
     p.save();
     p.setClipRect(reserved,0,w-reserved,h,Qt::IntersectClip);
     const qreal unit=h/160.;
@@ -209,28 +217,27 @@ void landscape(QPainter &p,QSize size,Theme id,int reserved,bool admin) {
     QSvgRenderer disk(artwork(":/disklens.svg",id));
     disk.render(&p,QRectF(-63,-63,126,126));
     p.restore();
-    if (reserved) {
+    p.save();
+    if (reserved && w>reserved) {
         const auto width=std::min((w-reserved)*.48,290.);
         QLinearGradient fade(reserved,0,reserved+width,0);
-        fade.setColorAt(0,theme::mix(c.page,ground,.17));
-        fade.setColorAt(1,alpha(c.page,0));
-        p.fillRect(QRectF(reserved,0,width,h),fade);
+        for (int i=0;i<=12;++i) {
+            const qreal t=i/12.;
+            fade.setColorAt(t,QColor::fromRgbF(0,0,0,t*t*(3-2*t)));
+        }
+        p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+        p.fillRect(0,0,w,h,fade);
     }
-}
-
-QPixmap canvas(QSize size,qreal scale) {
-    QPixmap pix(size*scale);
-    pix.setDevicePixelRatio(scale);
-    pix.fill(Qt::transparent);
-    return pix;
-}
+    p.setCompositionMode(QPainter::CompositionMode_DestinationOver);
+    p.fillRect(0,0,w,h,bg);
+    p.restore();
 }
 
 QPixmap themePreview(Theme id,QSize size,qreal scale) {
     auto preview=canvas(size,scale);
     QPainter p(&preview);
     p.setRenderHint(QPainter::Antialiasing);
-    landscape(p,size,id,0,false);
+    paintHeaderArtwork(p,size,id,0,false);
     p.end();
     return preview;
 }
@@ -238,7 +245,7 @@ QPixmap themePreview(Theme id,QSize size,qreal scale) {
 QIcon logo() {
     QSvgRenderer logo(artwork(":/disklens.svg",theme::current()));
     QIcon icon;
-    for (int size : {16,24,32,48,64,128,256}) {
+    for (int size : {16,24,32,48,64,96,128,256}) {
         QPixmap pix(size,size);
         pix.fill(Qt::transparent);
         QPainter p(&pix);
@@ -272,38 +279,43 @@ void BrandHeader::renderBanner() {
     p.setRenderHint(QPainter::Antialiasing);
     const int w=width(),h=height()-3;
     const bool admin=!adminBadge.isEmpty();
-    landscape(p,{w,h},variant,admin?374:200,admin);
-    QSvgRenderer cube(artwork(":/brand-cube.svg",variant));
-    QSvgRenderer wordmark(artwork(":/brand-wordmark.svg",variant));
-
-    // Shared iruixos lockup, optical offsets and gradient rule.
+    // Leave room for the actual desktop font, including wide fallback fonts.
     const qreal scale=std::min(1.,h/128.);
     QFont title(QFontInfo(font()).family());
     title.setWeight(QFont::Light);
     title.setPixelSize(qRound(40*scale));
     p.setFont(title);
     const qreal top=(h-38*scale-p.fontMetrics().height())/2;
+    const int titleEnd=25+p.fontMetrics().horizontalAdvance("DiskLens");
+    const auto text=adminBadge.toUpper();
+    QFont badgeFont=font();
+    QRect badge;
+    if (admin) {
+        badgeFont.setPixelSize(13);
+        badgeFont.setWeight(QFont::Bold);
+        badgeFont.setLetterSpacing(QFont::AbsoluteSpacing,.8);
+        const int center=qRound(top+38*scale+p.fontMetrics().height()*.5);
+        const int width=QFontMetrics(badgeFont,p.device()).horizontalAdvance(text)+50;
+        badge=QRect(titleEnd+18,center-16,width,32);
+    }
+    const int reserved=admin?std::max(374,badge.right()+9):std::max(200,titleEnd+8);
+    paintHeaderArtwork(p,{w,h},variant,reserved,admin);
+
+    // Shared iruixos lockup, optical offsets and gradient rule.
+    QSvgRenderer cube(artwork(":/brand-cube.svg",variant));
+    QSvgRenderer wordmark(artwork(":/brand-wordmark.svg",variant));
     cube.render(&p,QRectF(25,top,38*scale,38*scale));
     wordmark.render(&p,QRectF(25+44*scale,top+3*scale,100*scale,29*scale));
     p.setPen(colors.ink);
     p.drawText(QRectF(25,top+38*scale,w-25,p.fontMetrics().height()),Qt::AlignLeft|Qt::AlignVCenter,"DiskLens");
     if (admin) {
-        const int x=25+p.fontMetrics().horizontalAdvance("DiskLens")+18;
-        const int center=qRound(top+38*scale+p.fontMetrics().height()*.5);
-        QFont badgeFont=font();
-        badgeFont.setPixelSize(13);
-        badgeFont.setWeight(QFont::Bold);
-        badgeFont.setLetterSpacing(QFont::AbsoluteSpacing,.8);
         p.setFont(badgeFont);
-        const auto text=adminBadge.toUpper();
-        const int width=p.fontMetrics().horizontalAdvance(text)+50;
-        const QRect badge(x,center-16,width,32);
         const bool light=variant==Theme::Light;
         const auto label=light?colors.ink:colors.page;
         p.setPen(QPen(colors.gold,1));
         p.setBrush(light?QColor("#ffda69"):colors.gold);
         p.drawRoundedRect(badge,8,8);
-        paintSymbol(p,Symbol::Admin,label,x+11,center-9,18);
+        paintSymbol(p,Symbol::Admin,label,badge.x()+11,badge.y()+7,18);
         p.setPen(label);
         p.drawText(badge.adjusted(36,0,-8,0),Qt::AlignLeft|Qt::AlignVCenter,text);
         p.fillRect(QRectF(0,h,w,3),colors.gold);

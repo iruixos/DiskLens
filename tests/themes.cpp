@@ -196,6 +196,10 @@ void checkTheme(Window &w,QButtonGroup *group,Theme id) {
     QApplication::processEvents();
     auto button=group->button(int(id));
     const auto &c=theme::palette(id);
+    assert(QApplication::desktopFileName()=="disklens" && !QApplication::windowIcon().isNull());
+    const auto logo=QApplication::windowIcon().pixmap(96,96).toImage();
+    assert(!logo.isNull() && w.windowIcon().pixmap(96,96).toImage()==logo);
+    assert(button->window()->windowIcon().pixmap(96,96).toImage()==logo);
     assert(theme::current()==id && button->isChecked() && button->isVisible());
     assert(w.palette().color(QPalette::Window)==c.page);
     assert(w.findChild<QLabel*>("safe")->palette().color(QPalette::WindowText)==c.good);
@@ -208,6 +212,25 @@ void checkTheme(Window &w,QButtonGroup *group,Theme id) {
     assert(header->accessibleName().contains("Admin selected"));
     auto image=header->grab().toImage();
     assert(image.pixelColor(1,image.height()-2)==c.gold);
+    // Check the entire fade edge independently of the title and badge glyphs.
+    // Normal, admin and wide fallback fonts all use the same background.
+    for (int x:{200,214,374,408}) {
+        const QSize size(1896,159);
+        QImage frame(size*header->devicePixelRatioF(),QImage::Format_ARGB32_Premultiplied);
+        frame.setDevicePixelRatio(header->devicePixelRatioF());
+        frame.fill(Qt::transparent);
+        QPainter painter(&frame);
+        painter.setRenderHint(QPainter::Antialiasing);
+        paintHeaderArtwork(painter,size,id,x,x>=374);
+        painter.end();
+        const auto edge=qRound(x*frame.devicePixelRatio());
+        for (int y=1;y<frame.height()-1;++y) {
+            auto a=frame.pixelColor(edge-2,y),b=frame.pixelColor(edge+1,y);
+            assert(a.alpha()==255 && b.alpha()==255);
+            assert(std::abs(a.red()-b.red())<=1 && std::abs(a.green()-b.green())<=1 &&
+                   std::abs(a.blue()-b.blue())<=1);
+        }
+    }
     assert(w.findChild<QPushButton*>("admin")->isChecked());
     assert(w.findChild<QLabel*>("status")->text().contains("Authentication required at start"));
 }
