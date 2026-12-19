@@ -6,6 +6,8 @@ Id Comparison::Group::count(Filter filter) const {
     switch (filter) {
     case Growth:return growing.size();
     case Reduction:return shrinking.size();
+    case Added:return added.size();
+    case Gone:return gone.size();
     case Unchanged:return (source?visible.size():rows.size())-changed;
     default:return changed;
     }
@@ -14,6 +16,8 @@ Id Comparison::Group::count(Filter filter) const {
 Comparison::Row Comparison::Group::at(Filter filter,Id pos) const {
     if (filter==Growth) pos=growing[pos];
     if (filter==Reduction) pos=shrinking[pos];
+    if (filter==Added) pos=added[pos];
+    if (filter==Gone) pos=gone[pos];
     if (filter==Unchanged) pos+=changed;
     return source?source->rows[visible[pos]]:rows[pos];
 }
@@ -38,6 +42,8 @@ Comparison::Group Comparison::select(const Report &r,const Group &full,const Dri
         if (!includes(r,full.rows[i],scope)) continue;
         if (grows) view.growing.push_back(Id(view.visible.size()));
         if (shrinks) view.shrinking.push_back(Id(view.visible.size()));
+        if (full.rows[i].before==none) view.added.push_back(Id(view.visible.size()));
+        if (full.rows[i].now==none) view.gone.push_back(Id(view.visible.size()));
         view.visible.push_back(i);
         view.changed+=i<full.changed;
     }
@@ -79,6 +85,39 @@ std::optional<Comparison::Values> Comparison::totals(bool history,SizeMetric met
     return net;
 }
 
+std::vector<std::optional<Comparison::Values>> Comparison::mountTotals(bool history,SizeMetric metric) const {
+    std::vector<std::optional<Values>> result(currentMount.size());
+    const bool lengths=metric==SizeMetric::Apparent;
+    if (state!=Ready || unattributed || uncertainSnapshots || (lengths && !apparent) || (history && !snapshots))
+        return result;
+    for (Id i=0;i<currentMount.size();++i) {
+        if (mounts[i].limits.partial) continue;
+        const Id now=currentMount[i];
+        Values v{earlierByMount[i][history][lengths],latestByMount[now][history][lengths]};
+        if (v.before!=unknownSize && v.now!=unknownSize) result[now]=v;
+    }
+    return result;
+}
+
+Comparison::FileChanges Comparison::fileChanges(bool history,SizeMetric metric,const DriveFilter &drives) const {
+    FileChanges result;
+    const auto &parts=changesByMount[2*history+(metric==SizeMetric::Apparent)];
+    for (Id i=0;i<parts.size();++i) {
+        if (drives && !drives->includes(i)) continue;
+        const auto &part=parts[i];
+        result.added.files+=part.added.files;
+        result.gone.files+=part.gone.files;
+        result.added.bytes=addLength(result.added.bytes,part.added.bytes);
+        result.gone.bytes=addLength(result.gone.bytes,part.gone.bytes);
+        for (unsigned j=0;j<typeCount;++j) {
+            auto &to=result.types[j];
+            to.before=addLength(to.before,part.types[j].before);
+            to.now=addLength(to.now,part.types[j].now);
+        }
+    }
+    return result;
+}
+
 const char *Comparison::name(const Report &r,Row row) const {
     return row.now!=none?r.name(row.now):names.data()+old[row.before].offset;
 }
@@ -100,8 +139,10 @@ uint64_t Comparison::memory() const {
     bytes+=(earlierByMount.capacity()+latestByMount.capacity())*sizeof(Summary)+currentMount.capacity()*sizeof(Id);
     for (auto &m:mounts) bytes+=m.ref.path.size()+m.ref.source.size()+m.ref.root.size()+m.ref.fs.size();
     for (auto &g:groups)
-        bytes+=g.rows.capacity()*sizeof(Row)+(g.growing.capacity()+g.shrinking.capacity())*sizeof(Id)+
+        bytes+=g.rows.capacity()*sizeof(Row)+(g.growing.capacity()+g.shrinking.capacity()+
+               g.added.capacity()+g.gone.capacity())*sizeof(Id)+
                g.missingByMount.capacity()/8;
+    for (auto &parts:changesByMount) bytes+=parts.capacity()*sizeof(FileChanges);
     return bytes;
 }
 
@@ -225,8 +266,8 @@ void Comparison::build(const Report &r,Context context,Pacer &pacer) {
     observe(r,context,latest,latestByMount,volume);
     const auto n=old.size(),m=r.items.size();
     // A key chain and two ID maps while matching. Each output row has
-    // at most two metrics and one directional index per metric. Allocate
-    // exact capacities after counting so vector growth cannot double this.
+    // at most two metrics and one directional index per metric. Check
+    // additional new/gone indices against actual counts before allocating.
     const auto maps=(n+m)*sizeof(Id);
     const auto work=maps+std::max(2*n*sizeof(Id),2*(n+m)*(sizeof(Row)+sizeof(Id)));
     const auto current=r.names.capacity()+r.items.capacity()*sizeof(Entry)+sizeof(Id)*
@@ -293,7 +334,7 @@ void Comparison::build(const Report &r,Context context,Pacer &pacer) {
         const Id parent=oldToNew[old[i].parent];
         if (parent==blocked || (parent!=none && uncertain(r.items[parent].flags))) oldToNew[i]=blocked;
     }
-    std::array<Id,8> counts{},positive{},negative{};
+    std::array<Id,8> counts{},positive{},negative{},added{},gone{};
     auto add=[&](Row row,bool count) {
         const auto flags=(row.before==none?0:old[row.before].flags)|(row.now==none?0:r.items[row.now].flags);
         const Id mount=row.now!=none?r.items[row.now].volume:currentMount[old[row.before].volume];
@@ -315,8 +356,24 @@ void Comparison::build(const Report &r,Context context,Pacer &pacer) {
                 ++counts[k];
                 positive[k]+=value.now>value.before;
                 negative[k]+=value.now<value.before;
+                added[k]+=row.before==none;
+                gone[k]+=row.now==none;
                 g.changed+=value.now!=value.before || row.before==none || row.now==none;
-            } else g.rows.push_back(row);
+            } else {
+                g.rows.push_back(row);
+                if ((flags&Directory) || (value.before==value.now && row.before!=none && row.now!=none)) continue;
+                auto &part=changesByMount[2*bool(flags&InSnapshot)+(metric==SizeMetric::Apparent)][mount];
+                auto &type=part.types[unsigned(classify(name(r,row)))];
+                type.before=addLength(type.before,value.before);
+                type.now=addLength(type.now,value.now);
+                if (row.before==none) {
+                    ++part.added.files;
+                    part.added.bytes=addLength(part.added.bytes,value.now);
+                } else if (row.now==none) {
+                    ++part.gone.files;
+                    part.gone.bytes=addLength(part.gone.bytes,value.before);
+                }
+            }
         }
     };
     for (bool count:{true,false}) {
@@ -328,10 +385,18 @@ void Comparison::build(const Report &r,Context context,Pacer &pacer) {
             if (!(i&8191)) pacer.indexCheckpoint();
             if (oldToNew[i]==none) add({i,none},count);
         }
-        if (count) for (unsigned k=0;k<groups.size();++k) {
+        if (!count) break;
+        uint64_t needed=memory()+maps+current+changesByMount.size()*mounts.size()*sizeof(FileChanges);
+        for (unsigned k=0;k<groups.size();++k)
+            needed+=counts[k]*sizeof(Row)+(uint64_t(positive[k])+negative[k]+added[k]+gone[k])*sizeof(Id);
+        if (needed>budget) return discard(TooLarge);
+        for (auto &parts:changesByMount) parts.resize(mounts.size());
+        for (unsigned k=0;k<groups.size();++k) {
             groups[k].rows.reserve(counts[k]);
             groups[k].growing.reserve(positive[k]);
             groups[k].shrinking.reserve(negative[k]);
+            groups[k].added.reserve(added[k]);
+            groups[k].gone.reserve(gone[k]);
         }
     }
     partial=unattributed;
@@ -361,6 +426,8 @@ void Comparison::build(const Report &r,Context context,Pacer &pacer) {
             const auto v=values(r,g.rows[i],metric);
             if (v.now>v.before) g.growing.push_back(i);
             if (v.now<v.before) g.shrinking.push_back(i);
+            if (g.rows[i].before==none) g.added.push_back(i);
+            if (g.rows[i].now==none) g.gone.push_back(i);
         }
     }
     state=Ready;

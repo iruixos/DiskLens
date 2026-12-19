@@ -333,8 +333,11 @@ ItemRows ItemModel::collect(const Report &r,const QString &name,ItemFilter filte
             if ((type==Directories && !e.has(Directory)) || (type==Files && e.has(Directory))) continue;
             if (!criteria.accepts(e)) continue;
         }
-        if (category.active() && (e.has(Duplicate) || e.has(InSnapshot)!=category.history ||
-                                  classify(r.name(id))!=category.type)) continue;
+        if (category.active()) {
+            if (e.has(Directory) || e.has(Duplicate) || e.has(InSnapshot)!=category.history) continue;
+            if (category.byAge()?fileAge(e.modified,r.ageReference)!=category.age:
+                                  classify(r.name(id))!=category.type) continue;
+        }
         if (out.flat || (!needName?r.items[e.parent].has(Root):!out.inResult[e.parent]))
             out.roots.push_back(id);
     }

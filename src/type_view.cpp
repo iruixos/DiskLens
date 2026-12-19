@@ -1,5 +1,6 @@
 #include "type_view.hpp"
 #include "theme.hpp"
+#include <QDateTime>
 #include <QHeaderView>
 #include <QLabel>
 #include <QMouseEvent>
@@ -34,6 +35,20 @@ constexpr Category categories[]={
 static_assert(std::size(categories)==typeCount);
 QColor colour(FileType type) {return colors.categories[unsigned(type)];}
 
+constexpr const char *ageNames[]={"Last 7 days","8–30 days","31–180 days","181–365 days",
+                                  "Over 365 days","Future dates","Unknown date"};
+static_assert(std::size(ageNames)==ageCount);
+QString ageName(AgeBand band) {return QString::fromUtf8(ageNames[unsigned(band)]);}
+QColor ageColour(unsigned row) {
+    if (row==unsigned(AgeBand::Future)) return colors.warning;
+    if (row==unsigned(AgeBand::Unknown)) return colors.muted;
+    return colors.categories[row];
+}
+QString measured(const AgeTotal &t,SizeFormat format) {
+    if (t.bytes==unknownSize || (t.files && t.missing==t.files)) return "—";
+    return (t.missing?"≥ ":"")+amount(t.bytes,format);
+}
+
 QString share(uint64_t bytes,uint64_t total) {
     if (!total) return "—";
     if (!bytes) return "0%";
@@ -46,14 +61,14 @@ QString share(uint64_t bytes,uint64_t total) {
 
 QString fileCount(uint64_t n) {return number(n)+(n==1?" file":" files");}
 
-QIcon swatch(FileType type) {
+QIcon swatch(QColor ink) {
     QPixmap dot(24,24);
     dot.fill(Qt::transparent);
     QPainter p(&dot);
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(Qt::NoPen);
-    p.setBrush(colour(type));
-    p.drawRoundedRect(QRectF(1,1,22,22),6,6);
+    p.setBrush(ink);
+    p.drawRoundedRect(QRectF(1,1,22,22),theme::radius(6),theme::radius(6));
     p.end();
     QIcon icon(dot);
     icon.addPixmap(dot,QIcon::Selected);
@@ -62,28 +77,74 @@ QIcon swatch(FileType type) {
 
 // Keep the share as real table text for keyboard and screen reader users.
 class ShareBar final : public QStyledItemDelegate {
+    QTreeWidget *chart;
 public:
-    using QStyledItemDelegate::QStyledItemDelegate;
+    explicit ShareBar(QTreeWidget *owner,bool large=false):QStyledItemDelegate(owner),chart(large?owner:nullptr) {}
+    QSize sizeHint(const QStyleOptionViewItem &option,const QModelIndex &index) const override {
+        auto size=QStyledItemDelegate::sizeHint(option,index);
+        if (chart && chart->topLevelItemCount())
+            size.setHeight(std::max(38,chart->viewport()->height()/chart->topLevelItemCount()));
+        return size;
+    }
     void paint(QPainter *p,const QStyleOptionViewItem &option,const QModelIndex &index) const override {
         QStyledItemDelegate::paint(p,option,index);
+        if (index.column()!=3) return;
         const int width=option.rect.width()-option.fontMetrics.horizontalAdvance(">99.9%")-30;
         if (width<24) return;
         p->save();
         p->setRenderHint(QPainter::Antialiasing);
         p->setPen(Qt::NoPen);
-        QRectF bar(option.rect.left()+10,option.rect.center().y()-2,width,5);
+        const auto h=chart?std::clamp(option.rect.height()/3,10,22):5;
+        QRectF bar(option.rect.left()+10,option.rect.center().y()-h/2,width,h);
+        const auto radius=theme::radius(h*.5);
         p->setBrush(theme::track());
-        p->drawRoundedRect(bar,2.5,2.5);
+        p->drawRoundedRect(bar,radius,radius);
         bar.setWidth(width*index.data(Qt::UserRole).toDouble());
         p->setBrush(index.data(Qt::UserRole+1).value<QColor>());
-        p->drawRoundedRect(bar,2.5,2.5);
+        p->drawRoundedRect(bar,radius,radius);
         p->restore();
+    }
+};
+
+class AgeChart final : public QTreeWidget {
+    void resizeEvent(QResizeEvent *event) override {
+        QTreeWidget::resizeEvent(event);
+        doItemsLayout();
+    }
+public:
+    AgeChart() {
+        setObjectName("ageChart");
+        setAccessibleName("File age by last modification time");
+        setAccessibleDescription("Click a range or press Enter to open its files in All items.");
+        setRootIsDecorated(false);
+        setEditTriggers(NoEditTriggers);
+        setSelectionBehavior(SelectRows);
+        setSelectionMode(SingleSelection);
+        setAlternatingRowColors(true);
+        setVerticalScrollMode(ScrollPerPixel);
+        setIconSize({14,14});
+        setHeaderLabels({"Last modified","Files","Allocated","Share of measured space"});
+        header()->setSectionsMovable(false);
+        header()->setSectionResizeMode(QHeaderView::Fixed);
+        setColumnWidth(0,195);
+        setColumnWidth(1,125);
+        setColumnWidth(2,150);
+        for (int i=1;i<4;++i) headerItem()->setTextAlignment(i,Qt::AlignRight|Qt::AlignVCenter);
+        setItemDelegate(new ShareBar(this,true));
+        setMouseTracking(true);
+        connect(this,&QTreeWidget::itemEntered,this,[this](QTreeWidgetItem *item) {
+            viewport()->setCursor(item->isDisabled()?Qt::ArrowCursor:Qt::PointingHandCursor);
+        });
     }
 };
 }
 
 QString typeName(FileType type) {
     return type==FileType::Count?QString():QString::fromLatin1(categories[unsigned(type)].label);
+}
+
+QString FileSelection::label() const {
+    return (byAge()?ageName(age):typeName(type))+(history?" · Snapshots":" · Live");
 }
 
 class TypeView::Ring final : public QWidget {
@@ -187,16 +248,24 @@ public:
 
 TypeView::TypeView() {
     setObjectName("typeView");
-    auto page=new QVBoxLayout(this);
-    page->setContentsMargins(0,0,0,0);
-    page->setSpacing(8);
+    auto layout=new QVBoxLayout(this);
+    layout->setContentsMargins(0,0,0,0);
+    layout->setSpacing(8);
     auto bar=new QHBoxLayout;
-    auto title=new QLabel("Files by extension");
-    title->setObjectName("heading");
-    bar->addWidget(title);
+    breakdown=new QTabBar;
+    breakdown->setObjectName("fileBreakdown");
+    breakdown->setAccessibleName("Group files by");
+    breakdown->setProperty("changes",true);
+    breakdown->setExpanding(false);
+    breakdown->setDrawBase(false);
+    breakdown->setCursor(Qt::PointingHandCursor);
+    breakdown->addTab("By extension");
+    breakdown->addTab("File age");
+    bar->addWidget(breakdown);
     bar->addStretch();
     total=new QLabel;
     total->setObjectName("typeTotal");
+    total->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Preferred);
     bar->addWidget(total);
     scope=new QTabBar;
     scope->setObjectName("typeScope");
@@ -209,7 +278,13 @@ TypeView::TypeView() {
     scope->setCursor(Qt::PointingHandCursor);
     bar->addSpacing(6);
     bar->addWidget(scope);
-    page->addLayout(bar);
+    layout->addLayout(bar);
+
+    byType=new QWidget;
+    layout->addWidget(byType,1);
+    auto page=new QVBoxLayout(byType);
+    page->setContentsMargins(0,0,0,0);
+    page->setSpacing(8);
 
     auto body=new QHBoxLayout;
     body->setSpacing(12);
@@ -255,11 +330,23 @@ TypeView::TypeView() {
     showButton->setCursor(Qt::PointingHandCursor);
     footer->addWidget(showButton);
     page->addLayout(footer);
+    ages=new AgeChart;
+    layout->addWidget(ages,1);
     note=new QLabel;
     note->setObjectName("typeNote");
     note->setWordWrap(true);
-    page->addWidget(note);
+    layout->addWidget(note);
 
+    connect(breakdown,&QTabBar::currentChanged,this,[this]{populate();});
+    connect(ages,&QTreeWidget::currentItemChanged,this,[this](QTreeWidgetItem *item){
+        if (item) selectedAge[scope->currentIndex()]=AgeBand(item->data(0,Qt::UserRole).toUInt());
+    });
+    auto openAge=[this](QTreeWidgetItem *item) {
+        if (!item || item->isDisabled() || !ages->isVisible() || !showFiles) return;
+        showFiles({FileType::Count,scope->currentIndex()==1,AgeBand(item->data(0,Qt::UserRole).toUInt())});
+    };
+    connect(ages,&QTreeWidget::itemClicked,this,openAge);
+    connect(ages,&QTreeWidget::itemActivated,this,openAge);
     connect(scope,&QTabBar::currentChanged,this,[this]{populate();});
     connect(table,&QTreeWidget::currentItemChanged,this,[this](QTreeWidgetItem *item) {
         const auto row=table->indexOfTopLevelItem(item);
@@ -284,6 +371,7 @@ void TypeView::resizeEvent(QResizeEvent *event) {
 
 FileSelection TypeView::selection() const {
     const bool history=scope->currentIndex()==1;
+    if (breakdown->currentIndex()==1) return {FileType::Count,history,selectedAge[history]};
     return {selected[history],history};
 }
 
@@ -292,13 +380,19 @@ void TypeView::setReport(const Report *r,SizeFormat sizes,FileSelection restore,
     driveScope=std::move(drives);
     format=sizes;
     selected.fill(FileType::Count);
+    selectedAge.fill(AgeBand::Week);
     const bool snapshots=r && (driveScope?driveScope->snapshots:
         std::ranges::any_of(r->perVolume,[](const auto &v){return v.snapshotsIncluded;}));
     QSignalBlocker block(scope);
+    QSignalBlocker mode(breakdown);
+    breakdown->setCurrentIndex(restore.byAge()?1:0);
     scope->setTabEnabled(1,snapshots);
     scope->setTabToolTip(1,snapshots?"File references in snapshots":"No snapshots in this report");
     scope->setCurrentIndex(restore.history && snapshots?1:0);
-    if (report && restore.history==selection().history) selected[restore.history]=restore.type;
+    if (report && restore.history==selection().history) {
+        selected[restore.history]=restore.type;
+        if (restore.byAge()) selectedAge[restore.history]=restore.age;
+    }
     populate();
 }
 
@@ -313,18 +407,28 @@ void TypeView::changeEvent(QEvent *event) {
     if (event->type()!=QEvent::StyleChange || !report) return;
     for (int row=0;row<table->topLevelItemCount();++row) {
         auto item=table->topLevelItem(row);
-        item->setIcon(0,swatch(order[row]));
+        item->setIcon(0,swatch(colour(order[row])));
         item->setData(3,Qt::UserRole+1,colour(order[row]));
+    }
+    for (int row=0;row<ages->topLevelItemCount();++row) {
+        auto item=ages->topLevelItem(row);
+        const auto ink=ageColour(item->data(0,Qt::UserRole).toUInt());
+        item->setIcon(0,swatch(ink));
+        item->setData(3,Qt::UserRole+1,ink);
     }
 }
 
 void TypeView::populate() {
     QSignalBlocker block(table);
+    QSignalBlocker ageBlock(ages);
+    ages->clear();
     ring->reset();
     table->clear();
     order.clear();
     sum={};
-    const auto [wanted,history]=selection();
+    const auto [wanted,history,age]=selection();
+    byType->setVisible(age==AgeBand::Count);
+    ages->setVisible(age!=AgeBand::Count);
     table->headerItem()->setText(2,history?"Referenced":"Allocated");
     if (!report) {
         for (auto label:{total,details,examples,note}) {label->clear();label->setToolTip({});}
@@ -334,6 +438,7 @@ void TypeView::populate() {
         showButton->setText("Show files");
         return;
     }
+    if (age!=AgeBand::Count) return populateAges(history);
     const auto &types=stats().fileTypes.scopes[history];
     for (unsigned i=0;i<types.size();++i) if (types[i].files) {
         order.push_back(FileType(i));
@@ -354,7 +459,7 @@ void TypeView::populate() {
     for (auto type:order) {
         const auto &t=types[unsigned(type)];
         auto item=new QTreeWidgetItem(table,{typeName(type),number(t.files),amount(t.bytes,format),share(t.bytes,sum.bytes)});
-        item->setIcon(0,swatch(type));
+        item->setIcon(0,swatch(colour(type)));
         for (int i=1;i<4;++i) item->setTextAlignment(i,Qt::AlignRight|Qt::AlignVCenter);
         item->setData(3,Qt::UserRole,sum.bytes?double(t.bytes)/sum.bytes:0.);
         item->setData(3,Qt::UserRole+1,colour(type));
@@ -378,6 +483,54 @@ void TypeView::populate() {
     theme::tone(note,limited || report->snapshotInfoUnavailable?"warning":"");
     note->setText(notes.join("  "));
     updateDetails();
+}
+
+void TypeView::populateAges(bool history) {
+    const auto &bands=stats().ages[history];
+    AgeTotal all;
+    for (const auto &t:bands) all.include(t);
+    const bool limited=condensed();
+    const bool partial=driveScope?driveScope->partial:report->partialTarget();
+    const auto qualifier=limited?"Indexed only  ·  ":partial?"Partial  ·  ":"";
+    total->setText(qualifier+fileCount(all.files)+"  ·  "+measured(all,format)+(history?" referenced":" allocated"));
+    total->setToolTip(all.missing?fileCount(all.missing)+" without a measured size.":"Directory blocks are excluded.");
+    ages->headerItem()->setText(2,history?"Referenced":"Allocated");
+    QTreeWidgetItem *choice=nullptr;
+    for (unsigned i=0;i<ageCount;++i) {
+        const auto &t=bands[i];
+        if (i>=unsigned(AgeBand::Future) && !t.files) continue;
+        const bool known=all.bytes!=unknownSize && all.bytes && t.files>t.missing;
+        auto item=new QTreeWidgetItem(ages,{ageName(AgeBand(i)),number(t.files),measured(t,format),
+                                           known?share(t.bytes,all.bytes):QString("—")});
+        item->setIcon(0,swatch(ageColour(i)));
+        item->setData(0,Qt::UserRole,i);
+        item->setData(3,Qt::UserRole,known?double(t.bytes)/all.bytes:0.);
+        item->setData(3,Qt::UserRole+1,ageColour(i));
+        for (int col=1;col<4;++col) item->setTextAlignment(col,Qt::AlignRight|Qt::AlignVCenter);
+        QString hint=ageName(AgeBand(i))+"  ·  "+fileCount(t.files);
+        if (t.missing) hint+="  ·  "+number(t.missing)+" without a measured size";
+        if (t.files) hint+="\nOpen in All items and clear previous filters.";
+        for (int col=0;col<4;++col) item->setToolTip(col,hint);
+        item->setDisabled(!t.files);
+        if (t.files && (!choice || selectedAge[history]==AgeBand(i))) choice=item;
+    }
+    if (choice) {
+        selectedAge[history]=AgeBand(choice->data(0,Qt::UserRole).toUInt());
+        ages->setCurrentItem(choice);
+    }
+    QStringList notes;
+    if (report->totalsOnly()) notes<<"Scan stopped before the file list was ready.";
+    else if (!all.files) notes<<"No indexed files in this view.";
+    else {
+        const auto when=QDateTime::fromSecsSinceEpoch(report->ageReference).toString("d MMM yyyy, HH:mm");
+        notes<<"Select a range to see files in All items."<<"Age is based on the last modification time as of "+when+".";
+    }
+    if (limited) notes<<"Only individually indexed files are included.";
+    if (all.missing) notes<<"Shares use measured sizes only.";
+    if (report->snapshotInfoUnavailable) notes<<"Some snapshots may be included in live totals.";
+    if (history) notes<<"Snapshot references can share blocks.";
+    theme::tone(note,limited || all.missing || report->snapshotInfoUnavailable?"warning":"");
+    note->setText(notes.join("  "));
 }
 
 void TypeView::updateDetails() {

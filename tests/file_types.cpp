@@ -40,6 +40,52 @@ void extensions() {
     assert(classify("letter.odt")==Documents);
 }
 
+void ageBands() {
+    constexpr int64_t ref=1700000000,day=86400;
+    assert(fileAge(unknownModified,ref)==AgeBand::Unknown && fileAge(ref+1,ref)==AgeBand::Future);
+    assert(fileAge(-1,ref)==AgeBand::Older && fileAge(ref,ref)==AgeBand::Week);
+    assert(fileAge(INT64_MIN+1,INT64_MAX)==AgeBand::Older);
+    unsigned n=0;
+    for (int end:{7,30,180,365}) {
+        assert(fileAge(ref-day*end,ref)==AgeBand(n));
+        assert(fileAge(ref-day*end-1,ref)==AgeBand(n+1));
+        ++n;
+    }
+    Report r;
+    r.ageReference=ref;
+    r.volumes.resize(2);
+    r.perVolume.resize(2);
+    for (unsigned i:{0,1}) {
+        r.volumes[i].path=i?"/second":"/first";
+        const auto root=r.add(r.volumes[i].path,none,i,0,Root|Directory,ref,0);
+        r.add("unavailable",root,i,0,Partial);
+        r.add("tomorrow",root,i,0,0,ref+day,0);
+        r.add("file",root,i,4096,0,ref,10);
+        r.add("again",root,i,0,Duplicate,ref,0);
+        r.add("older",root,i,8192,InSnapshot,ref-60*day,5000);
+    }
+    Progress p;
+    rankMetadata(r,p,{});
+    assert(r.ages[0][0].files==2 && r.ages[0][0].bytes==8192);
+    assert(r.ages[0][unsigned(AgeBand::Unknown)].missing==2);
+    assert(r.ages[1][unsigned(AgeBand::HalfYear)].files==2);
+    auto only=DriveScope::select(r,{1});
+    assert(only && only->stats.ages[0][0].files==1 && only->stats.ages[0][0].bytes==4096);
+    for (auto band:{AgeBand::Week,AgeBand::Unknown,AgeBand::Future,AgeBand::HalfYear}) {
+        const bool history=band==AgeBand::HalfYear;
+        auto rows=ItemModel::collect(r,{},{ItemModel::Files,{FileType::Count,history,band}},-1,{},only);
+        assert(rows.roots.size()==1 && r.items[rows.roots[0]].volume==0);
+    }
+    TypeView view;
+    view.setReport(&r,{},{FileType::Count,false,AgeBand::Future},only);
+    auto chart=view.findChild<QTreeWidget*>("ageChart");
+    assert(chart->topLevelItemCount()==7 && chart->currentItem()->text(0)=="Future dates");
+    assert(chart->topLevelItem(6)->text(2)=="—" && chart->topLevelItem(6)->text(3)=="—");
+    assert(chart->topLevelItem(1)->isDisabled() && !chart->topLevelItem(5)->isDisabled());
+    view.setReport(nullptr,{});
+    assert(!chart->topLevelItemCount());
+}
+
 void checkTotals(const Report &r) {
     uint64_t files=0,bytes=0;
     for (bool history:{false,true}) {
@@ -60,6 +106,17 @@ void checkTotals(const Report &r) {
             assert(r.condensed()?subtotal<=t.bytes:subtotal==t.bytes);
         }
         assert(scopeBytes<=(history?r.total.bytes-r.liveBytes():r.liveBytes()));
+        uint64_t measured=0;
+        for (unsigned i=0;i<ageCount;++i) {
+            const auto &t=r.ages[history][i];
+            const auto rows=ItemModel::collect(r,{},{ItemModel::Files,{FileType::Count,history,AgeBand(i)}},-1);
+            assert(rows.roots.size()==t.files);
+            uint64_t ageBytes=0;
+            for (auto id:rows.roots) ageBytes+=r.items[id].bytes;
+            assert(ageBytes==t.bytes);
+            measured+=ageBytes;
+        }
+        assert(r.condensed()?measured<=scopeBytes:measured==scopeBytes);
         bytes+=scopeBytes;
     }
     assert(files+r.links==r.total.files && bytes<=r.total.bytes);
@@ -99,7 +156,12 @@ void collection(Inventory drives) {
     scope->setCurrentIndex(1);
     assert(table->topLevelItemCount()==1 && table->currentItem()->text(0)=="Source code");
     assert(table->currentItem()->text(3)=="100%" && note->text().contains("share blocks"));
+    auto groups=view.findChild<QTabBar*>("fileBreakdown");
+    groups->setCurrentIndex(1);
+    assert(total->text().contains("Indexed only") && note->text().contains("individually indexed"));
+    groups->setCurrentIndex(0);
     limited.discardIndex();
+    for (const auto &band:limited.ages[0]) assert(!band.files);
     view.setReport(&limited,{});
     assert(limited.totalsOnly() && table->topLevelItemCount()==3 && !button->isEnabled());
     assert(note->text().contains("stopped") && total->text().contains("Partial"));
@@ -134,6 +196,7 @@ template<class Predicate> void waitFor(Predicate done) {
 
 void checkFileTypes(const Inventory &drives,void (*preview)(QWidget &)) {
     extensions();
+    ageBands();
     collection(drives);
     fixtureSubvolumes("Types/History","Types/Studio");
     auto inventory=drives;
@@ -260,5 +323,29 @@ void checkFileTypes(const Inventory &drives,void (*preview)(QWidget &)) {
     w.findChild<QCheckBox*>("snapshots")->click();
     run();
     assert(!scope->isTabEnabled(1) && scope->currentIndex()==0 && kind->count()==3 && scans==3);
+    auto groups=w.findChild<QTabBar*>("fileBreakdown");
+    auto chart=w.findChild<QTreeWidget*>("ageChart");
+    groups->setCurrentIndex(1);
+    QApplication::processEvents();
+    assert(chart->isVisible() && !ring->isVisible() && !button->isVisible());
+    assert(w.size()==QSize(840,680) && !chart->horizontalScrollBar()->maximum());
+    assert(chart->topLevelItemCount()==5);
+    w.resize(1120,820);
+    QApplication::processEvents();
+    preview(w);
+    auto old=chart->topLevelItem(4);
+    assert(old->text(1)=="2" && old->text(3).contains('%'));
+    QTest::mouseClick(chart->viewport(),Qt::LeftButton,{},chart->visualItemRect(old).center());
+    assert(tabs->currentIndex()==2 && kind->currentText()=="Over 365 days · Live" && model->rowCount()==2);
+    assert(!w.findChild<QPushButton*>("clearFilters")->isVisible());
+    preview(w);
+    tabs->setCurrentIndex(4);
+    w.findChild<QCheckBox*>("snapshots")->click();
+    run();
+    assert(groups->currentIndex()==1 && chart->currentItem()->text(0)=="Over 365 days");
+    scope->setCurrentIndex(1);
+    QTest::keyClick(chart,Qt::Key_Return);
+    assert(tabs->currentIndex()==2 && kind->currentText()=="Last 7 days · Snapshots");
+    assert(model->rowCount()==4 && scans==4);
     fixtureSubvolumes("Storage/Historical","Storage/Projects");
 }

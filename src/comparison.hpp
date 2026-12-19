@@ -9,7 +9,7 @@ class Comparison {
 public:
     enum State {First, Pending, Ready, TargetChanged, OptionsChanged, ModeChanged,
                 MountsChanged, Incomplete, TooLarge, Unavailable};
-    enum Filter {Changes, Growth, Reduction, Unchanged};
+    enum Filter {Changes, Growth, Reduction, Unchanged, Added, Gone};
     struct Context {
         bool admin=false,external=false;
         unsigned unknown=0;
@@ -25,9 +25,14 @@ public:
     struct Coverage {
         bool partial=false,condensed=false;
     };
+    // Comparable file paths only. Directory subtotals can overlap.
+    struct FileChanges {
+        TypeTotal added,gone;
+        std::array<Values,typeCount> types{};
+    };
     struct Group {
         std::vector<Row> rows;
-        std::vector<Id> growing,shrinking;
+        std::vector<Id> growing,shrinking,added,gone;
         Id changed=0;
         bool missingLengths=false;
         std::vector<bool> missingByMount;
@@ -51,6 +56,8 @@ public:
     Values values(const Report &,Row,SizeMetric) const;
     Coverage coverage(const DriveFilter &drives) const;
     std::optional<Values> totals(bool history,SizeMetric,const DriveFilter &drives={}) const;
+    std::vector<std::optional<Values>> mountTotals(bool history,SizeMetric) const;
+    FileChanges fileChanges(bool history,SizeMetric,const DriveFilter &drives={}) const;
     Group select(const Report &,const Group &,const DriveScope &) const;
     bool includes(const Report &,Row,const DriveScope &) const;
     const char *name(const Report &,Row) const;
@@ -75,6 +82,7 @@ private:
     std::vector<Summary> earlierByMount,latestByMount;
     std::vector<Id> currentMount;
     std::array<Group,8> groups;
+    std::array<std::vector<FileChanges>,4> changesByMount;
     std::vector<Previous> old;
     std::vector<char> names;
     std::vector<Mount> mounts;

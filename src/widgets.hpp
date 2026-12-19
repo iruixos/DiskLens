@@ -104,7 +104,10 @@ public:
 struct FileSelection {
     FileType type=FileType::Count;
     bool history=false;
-    bool active() const {return type!=FileType::Count;}
+    AgeBand age=AgeBand::Count;
+    bool byAge() const {return age!=AgeBand::Count;}
+    bool active() const {return type!=FileType::Count || byAge();}
+    QString label() const;
 };
 struct ItemFilter {
     int kind;

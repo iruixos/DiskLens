@@ -6,6 +6,7 @@ namespace {
 void mergeStats(const Report &r,ReportStats &result,const ReportStats &part) {
     result.fileTypes.indexedOnly|=part.fileTypes.indexedOnly;
     for (bool history:{false,true}) {
+        for (unsigned i=0;i<ageCount;++i) result.ages[history][i].include(part.ages[history][i]);
         for (unsigned i=0;i<typeCount;++i) {
             auto &total=result.fileTypes.scopes[history][i];
             total.files+=part.fileTypes.scopes[history][i].files;

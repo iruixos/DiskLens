@@ -318,11 +318,30 @@ void testDrives(const Inventory &drives,void (*preview)(QWidget &)) {
     auto net=label("changeTotal")->toolTip();
     assert(net.contains("visible mounts"));
     preview(w);
+    auto comparisonTab=w.findChild<QTabBar*>("changeKind");
+    auto driveChart=w.findChild<QTreeWidget*>("summaryDrives");
+    auto ageScope=w.findChild<QTabBar*>("fileBreakdown");
+    auto ages=w.findChild<QTreeWidget*>("ageChart");
+    comparisonTab->setCurrentIndex(2);
+    assert(driveChart->topLevelItemCount()==2);
+    assert(!button("summaryAdded")->isEnabled() && button("summaryGone")->isEnabled());
+    for (int i=0;i<2;++i) assert(!driveChart->topLevelItem(i)->text(0).contains("sdb"));
+    tabs->setCurrentIndex(4);
+    ageScope->setCurrentIndex(1);
+    const int visibleFiles=ages->topLevelItem(0)->text(1).toInt();
+    assert(visibleFiles>0 && label("typeTotal")->text().contains(number(visibleFiles)+" files"));
+    tabs->setCurrentIndex(5);
     picker=open();
     picker->findChild<QPushButton*>("showAllDrives")->click();
+    assert(comparisonTab->currentIndex()==2 && driveChart->topLevelItemCount()==3);
+    assert(button("summaryAdded")->isEnabled() && button("summaryGone")->isEnabled());
+    assert(!ages->isHidden() && ages->topLevelItem(0)->text(1).toInt()==visibleFiles+2);
+    picker->accept();
+    preview(w);
+    comparisonTab->setCurrentIndex(1);
+    ageScope->setCurrentIndex(0);
     assert(changes->rowCount()==6 && label("changeTotal")->toolTip()!=net);
     assert(scans==2 && volumes->currentIndex()==2);
-    picker->accept();
 
     // Use only the fixture directories. Give eight subvolumes one drive and
     // one filesystem. Both snapshots of Changes must use the same selection.

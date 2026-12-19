@@ -402,6 +402,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(item.url, releases.ROOT + '/download/unrelated-label/DiskLens-2.0.11-rc.1-'
                                    'x86_64.AppImage')
 
+    def test_atom_reachability_distinct_from_rate_limit_and_invalid_feed(self):
+        for failure in ('offline', 'limited', 'feed'):
+            with patch('releases.atom_tags', side_effect=UpdateError(failure)), \
+                 patch('releases.metadata', side_effect=self.pair('2.0.10')), self.assertRaisesRegex(UpdateError, failure):
+                releases.latest(self.key, self.edition, include_prereleases=True, current=releases.order('2.0.10', 1))
+
     def test_atom_optional_on_failure_and_never_replaces_stable_with_older_build(self):
         stable, older = self.pair('2.0.10'), self.pair('2.0.10-rc.2')
         with patch('releases.atom_tags', side_effect=UpdateError('feed')), \

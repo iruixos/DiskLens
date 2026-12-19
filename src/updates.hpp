@@ -24,7 +24,7 @@ public:
     void start();
 
 private:
-    enum class State { Idle, Checking, Downloading, Current, Ready, Installing, Error };
+    enum class State { Idle, Checking, Downloading, Current, Ready, Installing, Offline, Error };
     bool eventFilter(QObject *,QEvent *) override;
     bool attach();
     void disconnectChannel();
@@ -58,6 +58,8 @@ private:
     QJsonObject preferences, selection;
     QString candidate, digest, detail, pendingResult, listWarning;
     int downloaded=0, downloadTotal=0;
+    unsigned retry=0;
+    bool automaticCheck=false;
     State state=State::Idle;
     bool connected=false, supported=false, first=false, saving=false, saveError=false;
     bool pending=false, busy=false;

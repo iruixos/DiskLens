@@ -21,11 +21,11 @@
 
 DiskLens is a read-only desktop app for Linux. Explore a folder, a mounted drive or your whole system. Scan results stay in memory.
 
-[Download DiskLens 1.1.0 Beta 6](https://github.com/iruixos/DiskLens/releases/tag/beta-1.1.0-6) · [Quick start](#quick-start) · [Linux compatibility](#linux-compatibility) · [Upgrade](#trying-the-beta) · [Release notes](CHANGELOG.md#110beta6) · [Build from source](#building-from-source)
+[Download DiskLens 1.1.0 Beta 7](https://github.com/iruixos/DiskLens/releases/tag/beta-1.1.0-7) · [Quick start](#quick-start) · [Linux compatibility](#linux-compatibility) · [Upgrade](#trying-the-beta) · [Release notes](CHANGELOG.md#110beta7) · [Build from source](#building-from-source)
 
 ## Quick start
 
-1. Download **`DiskLens-1.1.0beta6-x86_64.AppImage`** and its `.sha256` file from the same release. [Verify and run the AppImage](#running-the-appimage) as your regular user.
+1. Download **`DiskLens-1.1.0beta7-x86_64.AppImage`** and its `.sha256` file from the same release. [Verify and run the AppImage](#running-the-appimage) as your regular user.
 2. On **Ready to scan**, choose **Scan target → Home** for a first look at your files. Or leave **All drives** selected to scan mounted internal drives. External drives and Btrfs snapshots are opt-in.
 3. Select **Start scan**. Follow a large folder into **Drive tree** or zoom into the **Storage map**. Select **Rescan & compare** to see [what changed](#comparing-two-scans).
 
@@ -44,19 +44,19 @@ DiskLens is a read-only desktop app for Linux. Explore a folder, a mounted drive
 
 ## Trying the beta
 
-**This branch contains DiskLens 1.1.0 Beta 6** (`beta-1.1.0-6`). The beta and stable AppImages share saved preferences. Each window keeps its scan results and visible drives and mounts in memory.
+**This branch contains DiskLens 1.1.0 Beta 7** (`beta-1.1.0-7`). The beta and stable AppImages share saved preferences. Each window keeps its scan results and visible drives and mounts in memory.
 
-**New in Beta 6** — [Settings → Themes](#choosing-a-theme) adds five choices, including The Developer with custom highlights. In [All items](#results-and-selection-sizes), select several rows to compare their size with all matching results.
+**New in Beta 7** — Explore [file age](#file-age) by last modification time, open the [Changes summary](#comparing-two-scans) to see which drives and file types grew, or follow new and missing paths. Automatic AppImage checks begin as soon as the updater is ready and [retry quietly after connection failures](#checking-for-updates-offline).
 
 To receive the beta on a writable **1.0.0** AppImage after publication, select the version in the footer, enable **Include pre-releases** and choose **Check for updates**. Finish reviewing the scan before choosing **Restart & install**. DiskLens reopens in standard mode with the version and release notes.
 
 **To return to stable**, select the version in the footer and choose **Choose version… → Latest stable**. If the stable release is older, select **Prepare downgrade**, then **Restart & downgrade**. [See how version switching works](#choosing-an-appimage-version). You can also [download stable directly](https://github.com/iruixos/DiskLens/releases/latest).
 
-The **1.0.0 admin helper remains compatible**. The optional 1.1.0beta6 helper adds per-mount detail for condensed scans. Home offers the matching package under **Review update…**. Installing the AppImage leaves the system helper in place. Bazzite and Fedora Atomic activate a staged helper upgrade after a system restart.
+The **1.0.0 admin helper remains compatible**. The optional 1.1.0beta7 helper adds per-mount detail for condensed scans. Home offers the matching package under **Review update…**. Installing the AppImage leaves the system helper in place. Bazzite and Fedora Atomic activate a staged helper upgrade after a system restart.
 
 ## Using DiskLens
 
-Local builds are grouped by version under `dist/`. For 1.1.0beta6, run the [AppImage](#running-the-appimage) commands from `dist/1.1.0beta6/`. If you downloaded the files separately, use your download folder.
+Local builds are grouped by version under `dist/`. For 1.1.0beta7, run the [AppImage](#running-the-appimage) commands from `dist/1.1.0beta7/`. If you downloaded the files separately, use your download folder.
 
 1. Open DiskLens as your normal desktop user. Choose any options before selecting **Start scan**. With **All drives**, the **Space used** card shows filesystem usage and capacity. When you choose specific drives, mounts, Home or a folder, it shows the space counted inside your selection. The other cards show the directories, files and skipped entries encountered by the scan. You can **Pause** and **Resume** a scan, or press **Stop** to inspect partial results.
 2. On **Overview**, expand a drive to inspect its mounts. Choose **Allocated** or **Apparent** above the lists to change the [ranking measurement](#comparing-allocated-and-apparent-sizes). Use the [menu beside Directories](#directory-ranking-modes) to change how folders are ranked. Choose **Top 5** (the default), **Top 10** or **Top 20** to change both lists instantly. Each list scrolls independently when space is tight. DiskLens remembers this choice when preference storage is enabled. Select a result to reveal it in **Drive tree**. The bars compare each entry to the largest in its group.
@@ -65,7 +65,7 @@ Local builds are grouped by version under `dist/`. For 1.1.0beta6, run the [AppI
 5. To include mounted external storage, turn on **Include external drives** before starting. Change it any time between scans in **All drives**, then select **Rescan** to update the results. External drives are off on every launch.
 6. Turn on **Include snapshots** to list historical files on Btrfs. It defaults to off. A three-second reminder appears when you change the switch. Select **Start scan** or **Rescan** to apply it. Until then, the counts, rankings and **Scan details** still describe the previous scan. If the report contains snapshots, you can switch between **Live** and **Snapshots** rankings instantly.
 7. Open **Storage map** and click a folder to zoom in. Use the back arrow or Backspace to go up a level.
-8. Open **File types** for a breakdown of file allocations, then select a category and choose **Show files**.
+8. Open **File types** to group files by extension or last modification time. Choose **Show files** for an extension or click a time range under **File age**.
 9. Choose **Changes** to [compare the latest two scans](#comparing-two-scans). From the first report, select **Rescan & compare** to measure the same target again.
 10. Check **Scan details** for filesystem usage, mounts sharing storage, exclusions, skipped locations and the reasons for incomplete results. The dialog lists up to 24 examples.
 
@@ -95,8 +95,13 @@ After a scan with two or more mounts, open **Drives** in the results toolbar. Th
 
 1. Scan a target, then open **Changes**. [Ready to compare](docs/changes-ready.png) uses this scan as the starting point.
 2. Choose **Rescan & compare** when you want the second measurement. **Rescan** on any results tab also prepares a comparison. There is no background scanning. Each administrator scan requires a fresh approval.
-3. Select **Folders** or **Files**. **Changes** sorts by the size of the difference. **Growth** and **Reduction** show one direction, largest first. **Unchanged** lists entries with the same measured size. Choose **Allocated** for blocks or **Apparent** for file lengths. An older admin helper may support only allocated space.
-4. Select a current path and press Enter or choose **Show in tree**. At smaller window sizes the full location is available below the table and in the tooltip. If the previous path is gone, its former location remains visible and the tree button is disabled.
+3. Select **Summary** to see the five folders that grew most and the net changes by file type and drive. Select a folder to find it in **Drive tree**. The two file counts open the lists of added and missing files.
+4. Select **Folders** or **Files** for the full tables. **Changes** sorts by the size of the difference. **Growth** and **Reduction** show one direction, largest first. **Unchanged** lists entries with the same measured size. **New** and **Gone** include paths that appeared or disappeared, even at zero bytes. Choose **Allocated** for blocks or **Apparent** for file lengths. An older admin helper may support only allocated space.
+5. Select a current path and press Enter or choose **Show in tree**. At smaller window sizes the full location is available below the table and in the tooltip. If the previous path is gone, its former location remains visible and the tree button is disabled.
+
+![Changes summary with growing folders, net change by file type and three drives](docs/drive-summary.png)
+
+Each column in the [summary](docs/change-summary.png) scales its bars to that column’s largest change. The signed numbers give the exact direction. **Net by file type** groups comparable file paths by extension. **Net by drive** uses scan totals for the visible mounts and keeps shared pools together. It can include directory blocks and condensed content absent from the file list. A dash means the total couldn’t be measured reliably.
 
 ![Changes tab with growth and reduction bars and exact previous and current sizes](docs/changes.png)
 
@@ -146,6 +151,16 @@ Open **Overview → Directories** and choose a mode. For example, suppose **Game
 The **Live** and **Snapshots** lists stay separate. Each identified snapshot starts its own ranking branch, even inside another snapshot. Shared blocks can appear in several snapshots. These numbers cannot predict how much space deleting a folder would free.
 
 ### Reading File types
+
+#### File age
+
+Select **File age** to see which files changed recently and how much space older files occupy. Select a row or use the arrow keys and Enter to open the [matching files in All items](docs/age-files.png). The list keeps your visible drives and **Live** or **Snapshots** choice. Like **Show files**, this starts a fresh search. Choose **All types** to remove the age filter.
+
+![File age chart showing file counts, allocated space and the share of measured bytes in five time ranges](docs/file-age.png)
+
+The chart uses the last modification time, which can differ from creation or last use. It fixes the reference time when DiskLens indexes the scan. The ranges end at 7, 30, 180 and 365 elapsed days of 24 hours each. **Future dates** and **Unknown date** appear separately when needed. Files without a measured size count toward the file count. Their sizes are excluded from the percentages. **Indexed only** means the chart covers the files available to open individually in a condensed report. A hard-linked file counts once.
+
+#### By extension
 
 ![Live file allocations with an interactive doughnut chart and a ranked table](docs/file-types.png)
 
@@ -273,7 +288,7 @@ DiskLens checks local version information in the background at launch, when you 
 Open **Scan target** from the start screen or beside **Rescan** after a scan finishes or stops. In a narrow results window, look for the folder button. The **Home** tab inside this picker selects your Linux home folder. The house button in the main window opens [scan setup](#returning-home). To open the picker directly on launch, use the following command or add `--choose-target` to the native launcher. **Cancel** returns to the screen you came from without scanning.
 
 ```sh
-./DiskLens-1.1.0beta6-x86_64.AppImage --choose-target
+./DiskLens-1.1.0beta7-x86_64.AppImage --choose-target
 ```
 
 | Tab | What DiskLens scans |
@@ -391,7 +406,7 @@ You can choose **Admin mode** before your first scan or after a standard scan sk
 
 #### Installing the admin helper
 
-**The AppImage is enough.** The 1.1.0beta6 AppImage and native x86-64 release carry all three helper packages. DiskLens selects one using the host distribution and package tools. Standard scans and power protection work without a helper.
+**The AppImage is enough.** The 1.1.0beta7 AppImage and native x86-64 release carry all three helper packages. DiskLens selects one using the host distribution and package tools. Standard scans and power protection work without a helper.
 
 1. Open **Settings → About → Install admin helper…**. **Settings → Scanning → Admin helper…** leads to the same page. For an older installed helper, choose **Update admin helper…** or **Review update…** on [Home](#admin-helper-updates-on-home).
 2. Review the package, version and command. Choose **Install here** or **Update here**. Use **Yes** or **No** when prompted. Your desktop handles authorization. DiskLens has no password field.
@@ -443,33 +458,33 @@ For **All drives**, helpers 0.5.3 through 0.5.6 still support **Include snapshot
 
 #### Standalone helper packages
 
-For a manual installation, download **only** the matching package and its `.sha256` file from the same trusted release. Open a terminal in their folder. Review the command for your distribution. The install runs only if the checksum matches. Each helper package has version `1.1.0beta6-1`.
+For a manual installation, download **only** the matching package and its `.sha256` file from the same trusted release. Open a terminal in their folder. Review the command for your distribution. The install runs only if the checksum matches. Each helper package has version `1.1.0beta7-1`.
 
 **Arch Linux and CachyOS**
 
 ```sh
-file=disklens-admin-1.1.0beta6-1-x86_64.pkg.tar.zst
+file=disklens-admin-1.1.0beta7-1-x86_64.pkg.tar.zst
 sha256sum -c "$file.sha256" && sudo pacman -U --needed "./$file"
 ```
 
 **Debian, Ubuntu and Linux Mint**
 
 ```sh
-file=disklens-admin_1.1.0beta6-1_amd64.deb
+file=disklens-admin_1.1.0beta7-1_amd64.deb
 sha256sum -c "$file.sha256" && sudo dpkg --refuse-downgrade --install "./$file"
 ```
 
 **Fedora with DNF 5**
 
 ```sh
-file=disklens-admin-1.1.0beta6-1.x86_64.rpm
+file=disklens-admin-1.1.0beta7-1.x86_64.rpm
 sha256sum -c "$file.sha256" && sudo dnf '--disablerepo=*' install --no-allow-downgrade "./$file"
 ```
 
 **Bazzite and Fedora Atomic**
 
 ```sh
-file=disklens-admin-1.1.0beta6-1.x86_64.rpm
+file=disklens-admin-1.1.0beta7-1.x86_64.rpm
 sha256sum -c "$file.sha256" && sudo rpm-ostree install --cache-only "./$file"
 ```
 
@@ -664,9 +679,9 @@ For 1.0.0, a Debian 13.8 virtual machine with an X11 desktop and a local user se
 Put the AppImage and its matching SHA-256 file in the same directory. Verify the download, make the launcher executable if necessary, and run it as your normal desktop user.
 
 ```sh
-sha256sum -c DiskLens-1.1.0beta6-x86_64.AppImage.sha256
-chmod +x DiskLens-1.1.0beta6-x86_64.AppImage
-./DiskLens-1.1.0beta6-x86_64.AppImage
+sha256sum -c DiskLens-1.1.0beta7-x86_64.AppImage.sha256
+chmod +x DiskLens-1.1.0beta7-x86_64.AppImage
+./DiskLens-1.1.0beta7-x86_64.AppImage
 ```
 
 If you manage AppImages with Gear Lever, give it a copy of the AppImage to keep the original download alongside its checksum. Update the **iruixos DiskLens** entry. If you still see a separate **DiskLens** entry from before the rename, check that it points to the older AppImage before removing it in Gear Lever. The bundled helper is optional and requires a separate installation through [Settings](#installing-the-admin-helper).
@@ -681,15 +696,23 @@ On the first launch of a writable AppImage, choose **Manual only** or **Enable a
 
 ![First-launch choice for automatic GitHub checks](docs/update-choice.png)
 
-**Check and download updates on startup** checks shortly after launch. **Check again** selects startup only, hourly, or every 6, 12 or 24 hours while DiskLens is running. The default interval is six hours. **Include pre-releases** is off by default. Enable it to receive alpha, beta and release candidate builds, even if you already use a pre-release.
+**Check and download updates on startup** starts a background check as soon as the AppImage updater is ready. **Check again** selects startup only, hourly, or every 6, 12 or 24 hours while DiskLens is running. The default interval is six hours. **Include pre-releases** is off by default. Enable it to receive alpha, beta and release candidate builds, even if you already use a pre-release.
 
 ![Update interval and pre-release controls](docs/update-settings.png)
 
 Updates come from [GitHub Releases](https://github.com/iruixos/DiskLens/releases). While a suitable signed release is unavailable, automatic checks stay quiet. A manual check reports the outcome. No GitHub account is needed. The desktop and scanner can run offline.
 
+#### Checking for updates offline
+
+If DiskLens cannot reach GitHub, you can keep scanning. Click the version in the footer for the [connection status and retry time](docs/update-offline.png). Choose **Try again** once you’re online. A failed download leaves the installed AppImage unchanged.
+
+With periodic checks enabled, DiskLens waits one minute after a connection failure, then five minutes after the next failure, then 15 minutes. After those three retries or a successful check, the usual interval resumes. **Only on startup** and manual checks do not schedule extra retries. Turning off automatic checks cancels pending retries.
+
+#### Download and restart
+
 **Follow a download in the footer.** Starting with Beta 4, the version button shows the build being downloaded and the percentage received. Click it to see the same progress in the update window. Closing that window lets the download continue. At 100%, DiskLens verifies the file before offering a restart.
 
-![Footer showing DiskLens 1.1.0beta6 downloading at 29 percent](docs/update-footer.png)
+![Footer showing DiskLens 1.1.0beta7 downloading at 29 percent](docs/update-footer.png)
 
 After verification the installed version returns and pulses until you decide to install. **Reduce motion** uses a steady dot and underline. The restart dialog waits while DiskLens is minimized, another dialog is open, or a scan or authorization request is in progress. **Later** keeps the verified download. Select the version to return. Turning off **Include pre-releases** cancels the current preview offer and discards that pending preview. A normal quit leaves the installed version unchanged.
 
@@ -726,20 +749,20 @@ See [publishing, signature verification and recovery](UPDATES.md) for the releas
 Run this from a terminal in your desktop session. The dashboard should appear once, close on its own and print a line ending in `dashboard rendered`. The check skips preferences, starts no scan and requests no administrator access.
 
 ```sh
-./DiskLens-1.1.0beta6-x86_64.AppImage --check-compatibility
+./DiskLens-1.1.0beta7-x86_64.AppImage --check-compatibility
 ```
 
 If the launcher reports a FUSE error, try the same image with temporary extraction. To open DiskLens normally this way, omit the final `--check-compatibility` flag.
 
 ```sh
-./DiskLens-1.1.0beta6-x86_64.AppImage --appimage-extract-and-run --check-compatibility
+./DiskLens-1.1.0beta7-x86_64.AppImage --appimage-extract-and-run --check-compatibility
 ```
 
 The helper field reports the selected package manager and setup path. This check does not install a package, request authorization or test a protected scan. The platform field reports `wayland` or `xcb` (X11 or XWayland). On a machine without a display, `QT_QPA_PLATFORM=offscreen` checks rendering in memory only. If the check fails, include its terminal output and your distribution and desktop versions in a bug report. You can omit personal information and paths. `--version` alone skips the display and protection checks.
 
 ## Running the native Linux build
 
-The 1.1.0beta6 native package targets x86-64 Linux. It uses system Qt 6.8 or newer (Widgets, D-Bus, SVG and your desktop platform plugin), libSM, libICE, libseccomp, glibc 2.38 or newer and a libstdc++ providing `GLIBCXX_3.4.31`. The kernel must allow Landlock ABI 3 or newer and seccomp filters. The desktop program runs directly. You can optionally install the bundled administrator helper from Settings on the [supported distributions](#installing-the-admin-helper).
+The 1.1.0beta7 native package targets x86-64 Linux. It uses system Qt 6.8 or newer (Widgets, D-Bus, SVG and your desktop platform plugin), libSM, libICE, libseccomp, glibc 2.38 or newer and a libstdc++ providing `GLIBCXX_3.4.31`. The kernel must allow Landlock ABI 3 or newer and seccomp filters. The desktop program runs directly. You can optionally install the bundled administrator helper from Settings on the [supported distributions](#installing-the-admin-helper).
 
 Extract the native archive and run the executable from the extracted directory.
 
@@ -774,7 +797,7 @@ If Qt's resource compiler is installed in a different directory, pass `RCC=/path
 `make release` runs the tests and packages the native executable, an archive with documentation and the source ZIP. Each packaging command updates `dist/<version>/SHA256SUMS` using the version reported by `build/disklens`. To verify the current build from the project root, run the following command.
 
 ```sh
-(cd dist/1.1.0beta6 && sha256sum -c SHA256SUMS)
+(cd dist/1.1.0beta7 && sha256sum -c SHA256SUMS)
 ```
 
 The desktop entry and icon in `assets/` are available to distribution packagers.
@@ -808,7 +831,7 @@ From a fresh DiskLens source tree on the Arch host, build and verify the release
 ```sh
 DEBIAN_ROOT="$HOME/.cache/disklens-debian13" PORTABLE_JOBS=3 make -j3 portable
 python3 -B packaging/appimage/component_sources.py --cache "$HOME/.cache/disklens-sources" --fetch
-(cd dist/1.1.0beta6 && sha256sum -c SHA256SUMS)
+(cd dist/1.1.0beta7 && sha256sum -c SHA256SUMS)
 make test-release
 ```
 
@@ -831,7 +854,7 @@ CXXFLAGS='-O2 -g0 -march=x86-64 -mtune=generic' make -j3 PORTABLE=1 appimage
 For other trusted library sets, provide directories containing matching copies of `ld-linux-x86-64.so.2`, `libc.so.6` and `libm.so.6`. Include that system’s graphics and Fontconfig libraries to test them too.
 
 ```sh
-image=dist/1.1.0beta6/DiskLens-1.1.0beta6-x86_64.AppImage
+image=dist/1.1.0beta7/DiskLens-1.1.0beta7-x86_64.AppImage
 python3 -B tests/compatibility.py "$image" /path/to/runtime/lib/x86_64-linux-gnu
 ```
 

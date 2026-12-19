@@ -165,10 +165,71 @@ static void driveUpdates(lens::Window &window) {
                 named(action=="enroll"?"enableUpdates":"manualUpdates")->click();
                 ++step;
             } else if (!dialog->isVisible()) {
-                if (action=="enroll") insist(window.findChild<QTimer*>("updateStartup")->isActive(),"no startup");
+                if (action=="enroll") {
+                    if (!periodic->isActive()) return;
+                    insist(periodic->interval()==12*3600000,"no startup check after consent");
+                }
                 return done("CHOICE");
             }
             return;
+        }
+        if (action=="manual-offline" || action=="throttled") {
+            if (!step && action=="manual-offline") {
+                button->click();
+                named("checkUpdates")->click();
+                ++step;
+                return;
+            }
+            if (!named("checkUpdates")->isEnabled()) return;
+            if (action=="manual-offline") {
+                insist(dialog->isVisible() && !periodic->isActive() && named("checkUpdates")->text()=="Try again" &&
+                       description->text().contains("reach GitHub"),"manual update retried or hid failure");
+            } else {
+                if (!periodic->isActive()) return;
+                insist(!dialog->isVisible() && periodic->interval()==6*3600000 &&
+                       description->text().contains("limiting"),"rate limit must not trigger offline retries");
+            }
+            return done("HANDLED");
+        }
+        if (action=="offline" || action=="recover" || action=="disable" ||
+            action=="startup-only" || action=="manual-retry") {
+            if (!named("checkUpdates")->isEnabled() || periodic->interval()==1) return;
+            if (!step) {
+                if (!description->text().contains("reach GitHub")) return;
+                insist(!window.findChild<QTimer*>("updateStartup")->interval(),"startup was delayed");
+                insist(!dialog->isVisible() && window.findChild<QPushButton*>("scan")->isEnabled(),
+                       "offline check interrupted scanning");
+                button->click();
+                if (action=="startup-only") {
+                    insist(!periodic->isActive(),"startup-only retried");
+                    return done("OFFLINE");
+                }
+                insist(periodic->isActive() && periodic->interval()==60000,"first retry");
+                insist(dialog->findChild<QLabel*>("updatePrivacy")->text().contains("retry automatically at") &&
+                       named("checkUpdates")->text()=="Try again",
+                       "missing automatic retry notice");
+                if (action=="offline") capture(dialog,"update-offline");
+                if (action=="disable") automatic->click();
+                else if (action=="manual-retry") named("checkUpdates")->click();
+                else periodic->start(1);
+                ++step;
+                return;
+            }
+            if (action=="disable") {
+                insist(!periodic->isActive() && !automatic->isChecked(),"retry after disabling");
+            } else if (action=="offline" && step<3) {
+                insist(periodic->isActive() && periodic->interval()==(step==1?5:15)*60000,"retry interval");
+                periodic->start(1);
+                ++step;
+                return;
+            } else {
+                insist(periodic->isActive() && periodic->interval()==6*3600000,"normal schedule did not resume");
+                insist(description->text().contains(action=="offline"?"reach GitHub":"available yet"),
+                       "wrong recovery message");
+            }
+            insist(!dialog->findChild<QLabel*>("updatePrivacy")->text().contains("retry automatically"),
+                   "stale retry notice");
+            return done("OFFLINE");
         }
         if (action=="missing" || action=="invalid" || action=="quarantine" || action=="schedule") {
             if (!step) {
@@ -177,9 +238,11 @@ static void driveUpdates(lens::Window &window) {
                 return;
             }
             if (step==1) {
-                insist(named("checkUpdates")->isEnabled(),"no manual check");
-                if (action=="schedule") capture(dialog,"update-settings");
-                named("checkUpdates")->click();
+                if (!named("checkUpdates")->isEnabled()) return;
+                if (action=="schedule") {
+                    if (!periodic->isActive()) return;
+                    capture(dialog,"update-settings");
+                } else named("checkUpdates")->click();
                 ++step;
                 return;
             }
@@ -215,6 +278,7 @@ static void driveUpdates(lens::Window &window) {
             auto versions=dialog->findChild<QComboBox*>("updateVersions");
             const auto other=qEnvironmentVariable("PILOT_OTHER");
             if (!step) {
+                if (!named("chooseVersion")->isEnabled()) return;
                 button->click();
                 insist(named("chooseVersion")->isVisible() && preview->isChecked()==(action!="pick-back"),
                     "picker missing or wrong channel");
@@ -285,13 +349,14 @@ static void driveUpdates(lens::Window &window) {
         }
         if ((action=="defer" || action=="interrupted") && !step) {
             button->click();
-            named("checkUpdates")->click();
+            if (!automatic->isChecked()) named("checkUpdates")->click();
             ++step;
             return;
         }
         if (action=="interrupted") {
             if (!named("checkUpdates")->isEnabled()) return;
-            insist(observed && progress->isHidden() && description->text().contains("reach GitHub") &&
+            insist(observed && progress->isHidden() && description->text().contains("interrupted") &&
+                   periodic->isActive() && periodic->interval()==60000 &&
                    pulse->state()==QAbstractAnimation::Stopped && !named("installUpdate")->isVisible(),
                    "interrupted transfer left a stale offer");
             return done("INTERRUPTED");

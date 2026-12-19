@@ -10,7 +10,7 @@ UI = build/theme.o build/tree.o build/items.o build/desktop.o build/brandcredit.
 UI += build/chooser.o build/folders.o build/profile.o build/activity.o build/settings.o build/installation.o
 UI += build/theme_art.o build/theme_picker.o
 UI += build/storage_map.o build/dashboard.o build/drive_scope.o build/type_view.o build/filters.o build/filter_dialog.o
-UI += build/helper_package.o build/helper_terminal.o build/comparison.o build/change_view.o
+UI += build/helper_package.o build/helper_terminal.o build/comparison.o build/change_view.o build/change_summary.o
 UI += build/updates.o build/update_view.o build/pyramid.o build/disk_stack.o build/drive_filter.o build/wayland_icons.o
 
 all: build/disklens

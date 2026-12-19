@@ -4,6 +4,7 @@ from hashlib import sha256
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 from io import BytesIO
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
@@ -150,6 +151,11 @@ def disks(base):
     ]:
         create(types, name).write_bytes(os.urandom(kib*1024))
     os.link(types / "Films/Orion.MKV", types / "Clips/Orion.mkv")
+    for name, days in [("Films/Orion.MKV", 215), ("Clips/Walk.mp4", 45), ("Games/World.pak", 13),
+                       ("Backups/Home.tar.zst", 480), ("Camera/Morning.webp", 550), ("Camera/Trail.jpeg", 70),
+                       ("Downloads/os.img.xz", 24), ("Music/Evening.flac", 150), ("Cache/assets.dat", 260)]:
+        stamp = int(time.time()) - 86400 * days
+        os.utime(types / name, (stamp, stamp))
     create(types, "Documents/Empty.txt")
     create(types, ".jpg")
     (types / "link.iso").symlink_to(types / "Films/Orion.MKV")
@@ -508,13 +514,13 @@ def run(build=BUILD, environment=None):
                      "settings-display", "settings-power", "settings-privacy", "settings-about", "helper-setup", "licences",
                      "settings-compact", "top20", "storage-map", "map-folder", "map-snapshots",
                      "drive-dashboard", "map-compact", "drive-compact", "drive-pool",
-                     "file-types", "type-files", "type-snapshots", "type-compact",
+                     "file-types", "type-files", "type-snapshots", "type-compact", "file-age", "age-files",
                      "rank-overall", "rank-independent", "rank-direct", "rank-compact",
                      "filters", "filtered-items", "selected-items", "filters-compact",
                      "size-ranking", "size-tree", "sizes-compact", "helper-review", "helper-terminal", "helper-success",
                      "helper-input", "helper-debian", "helper-fedora", "helper-atomic", "helper-restart",
-                     "changes-ready", "changes", "changes-compact",
-                     "drive-picker", "drive-filtered", "drive-filtered-compact", "drive-changes", "mount-picker",
+                     "changes-ready", "changes", "change-summary", "changes-compact",
+                     "drive-picker", "drive-filtered", "drive-filtered-compact", "drive-changes", "drive-summary", "mount-picker",
                      "theme-contrast", "theme-ultraviolet", "theme-terminal",
                      "theme-light", "theme-solar", "theme-glacier"]:
             size = int(previews.readline())

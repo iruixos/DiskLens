@@ -12,8 +12,9 @@ QString typeName(FileType type);
 class TypeView final : public QWidget {
     class Ring;
     Ring *ring;
-    QTreeWidget *table;
-    QTabBar *scope;
+    QWidget *byType;
+    QTreeWidget *table,*ages;
+    QTabBar *scope,*breakdown;
     QLabel *total,*details,*examples,*note;
     QPushButton *showButton;
     const Report *report=nullptr;
@@ -22,9 +23,11 @@ class TypeView final : public QWidget {
     bool condensed() const {return driveScope?driveScope->condensed:report->condensed();}
     SizeFormat format;
     std::array<FileType,2> selected;
+    std::array<AgeBand,2> selectedAge;
     std::vector<FileType> order;
     TypeTotal sum;
     void populate();
+    void populateAges(bool history);
     void updateDetails();
     void changeEvent(QEvent *) override;
     void resizeEvent(QResizeEvent *) override;

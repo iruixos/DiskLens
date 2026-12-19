@@ -112,7 +112,7 @@ std::optional<ItemFilter> editFilters(QWidget *parent,const Report &report,const
     auto kind=options("filterKind",{"All types","Files","Directories"});
     const int categoryIndex=kind->count();
     if (current.category.active())
-        kind->addItem(typeName(current.category.type)+(current.category.history?" · Snapshots":" · Live"));
+        kind->addItem(current.category.label());
     field(0,0,"Item type",kind);
     auto extensions=new QLineEdit;
     extensions->setObjectName("extensions");

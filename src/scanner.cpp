@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <ctime>
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/openat2.h>
@@ -859,6 +860,7 @@ Report collectMetadata(const Inventory &inventory,bool external,Progress &progre
 
 static void rankRows(Report &result,Pacer &pacer) {
     pacer.indexCheckpoint();
+    if (result.ageReference==unknownModified) result.ageReference=std::time(nullptr);
     const bool condensed=result.condensed();
     if (!result.collectedByMount && result.volumes.size()>1) {
         result.byMount.resize(result.volumes.size());
@@ -882,6 +884,10 @@ static void rankRows(Report &result,Pacer &pacer) {
         else result.missingSizes=true;
         if (e.modified!=unknownModified) ++result.datedEntries;
         if (!(e.flags&(Directory|Duplicate))) {
+            const auto band=unsigned(fileAge(e.modified,result.ageReference));
+            const AgeTotal file{e.missingBlocks()?0:e.bytes,1,e.missingBlocks()};
+            result.ages[e.has(InSnapshot)][band].include(file);
+            if (!result.byMount.empty()) result.byMount[e.volume].ages[e.has(InSnapshot)][band].include(file);
             if (condensed) {
                 auto type=unsigned(classify(result.name(id)));
                 ++result.indexedFiles[e.has(InSnapshot)][type];

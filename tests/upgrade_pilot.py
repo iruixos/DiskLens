@@ -49,6 +49,9 @@ class FixtureConnection:
             print(self.host, path, file=log)
 
     def getresponse(self):
+        failures = Path.home() / 'offline'
+        if failures.exists() and int(failures.read_text()) >= len((Path.home() / 'requests').read_text().splitlines()):
+            raise ConnectionError('no route to host')
         name = self.path.split('/')[-1]
         stable = Path.home() / 'release'
         preview = Path.home() / 'preview'
@@ -74,7 +77,7 @@ class FixtureConnection:
         else:
             assert self.host == 'release-assets.githubusercontent.com'
             content = (Path.home() / self.path.lstrip('/')).read_bytes()
-        if self.host == 'api.github.com' and (Path.home() / 'rate-limit').exists():
+        if (self.host == 'api.github.com' and (Path.home() / 'rate-limit').exists()) or (Path.home() / 'throttled').exists():
             data = b'HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n'
         elif content is None:
             status = '302 Found\r\nLocation: ' + location if location else '404 Not Found'
@@ -200,7 +203,7 @@ def exercise(work, images, screenshots, fuse):
                 _, key, payload = row.split(b' ')
                 assert key in (b'update-choice', b'update-ready', b'update-installed', b'update-settings',
                                b'update-progress', b'update-versions', b'update-groups', b'update-downgrade',
-                               b'update-footer', b'update-footer-compact', b'update-footer-downgrade')
+                               b'update-footer', b'update-footer-compact', b'update-footer-downgrade', b'update-offline')
                 if version in ('', VERSION) or key in (b'update-versions', b'update-groups', b'update-downgrade',
                                                         b'update-footer-downgrade'):
                     (screenshots / (key.decode() + '.png')).write_bytes(base64.b64decode(payload))
@@ -229,8 +232,8 @@ def exercise(work, images, screenshots, fuse):
         scratch.replace(image)
         return sha256(image.read_bytes()).digest()
 
-    def choices(auto=True, early=False):
-        profile.write_text(json.dumps(dict(automatic=auto, interval=6, include_prereleases=early)))
+    def choices(auto=True, early=False, interval=6):
+        profile.write_text(json.dumps(dict(automatic=auto, interval=interval, include_prereleases=early)))
         profile.chmod(0o600)
 
     def same(digest):
@@ -246,8 +249,26 @@ def exercise(work, images, screenshots, fuse):
     assert 'releases/latest/download/updates-v1.json' in scenario('missing', 'HANDLED')
     assert not list(apps.glob('.disklens-*'))
     profile.unlink()
-    assert not scenario('enroll', 'CHOICE')
+    assert '/latest/download/updates-v1.json' in scenario('enroll', 'CHOICE')
     assert json.loads(profile.read_text()) == dict(automatic=True, interval=12, include_prereleases=True)
+    for action, failures, attempts in [('offline', 4, 4), ('recover', 1, 2), ('disable', 1, 1),
+                                       ('startup-only', 1, 1), ('manual-retry', 1, 2)]:
+        choices(interval=0 if action == 'startup-only' else 6)
+        # Each failed metadata check tries the transient transport twice.
+        (home / 'offline').write_text(str(failures * 2))
+        log = scenario(action, 'OFFLINE')
+        assert log.count('/latest/download/updates-v1.json') == attempts + failures, log
+        assert json.loads(profile.read_text())['automatic'] == (action != 'disable')
+        assert not list(apps.glob('.disklens-*'))
+        same(original)
+    choices(auto=False)
+    (home / 'offline').write_text('2')
+    assert scenario('manual-offline', 'HANDLED').count('/latest/download/updates-v1.json') == 2
+    (home / 'offline').unlink()
+    choices()
+    (home / 'throttled').touch()
+    assert scenario('throttled', 'HANDLED').count('/latest/download/updates-v1.json') == 1
+    (home / 'throttled').unlink()
     choices()
     log = scenario('schedule', 'SCHEDULE')
     assert log.count('/latest/download/updates-v1.json') == 2 and '.atom' not in log, log

@@ -1,4 +1,5 @@
 #include "change_view.hpp"
+#include "change_summary.hpp"
 #include "theme.hpp"
 #include <QComboBox>
 #include <QDateTime>
@@ -17,7 +18,7 @@ namespace lens {
 namespace {
 enum Column {Name,Location,Previous,Current,Movement,Change,Status,Columns};
 const char *columns[]={"Name","Folder","Previous","Current","Trend","Change","Status"};
-const char *directions[]={"Changes","Growth","Reduction","Unchanged"};
+const char *directions[]={"Changes","Growth","Reduction","Unchanged","New","Gone"};
 
 QString delta(Comparison::Values v,SizeFormat format) {
     return (v.now==v.before?QString():v.now>v.before?QString("+"):QString("−"))+amount(v.magnitude(),format);
@@ -197,7 +198,7 @@ ChangeView::ChangeView() {
     period->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     heading->addWidget(period,1);
     scope=buttons("changeScope","Scan scope",{"Live","Snapshots"});
-    kind=buttons("changeKind","Item type",{"Folders","Files"});
+    kind=buttons("changeKind","Comparison view",{"Folders","Files","Summary"});
     metric=new QComboBox;
     metric->setObjectName("changeMetric");
     metric->setAccessibleName("Measure changes by");
@@ -207,7 +208,8 @@ ChangeView::ChangeView() {
     heading->addWidget(metric);
     layout->addLayout(heading);
     auto filters=new QHBoxLayout;
-    filter=buttons("changeFilter","Change direction",{"Changes","Growth","Reduction","Unchanged"});
+    filter=buttons("changeFilter","Change direction",{});
+    for (auto direction:directions) filter->addTab(direction);
     filters->addWidget(filter);
     filters->addStretch();
     net=label("changeTotal");
@@ -216,6 +218,16 @@ ChangeView::ChangeView() {
     coverage=label("changeCoverage");
     coverage->setWordWrap(true);
     layout->addWidget(coverage);
+    summary=new ChangeSummary;
+    layout->addWidget(summary,1);
+    summary->hide();
+    summary->showFolder=[this](Id id){if (showInTree) showInTree(id);};
+    summary->showFiles=[this](Comparison::Filter direction) {
+        QSignalBlocker block(filter);
+        filter->setCurrentIndex(direction);
+        kind->setCurrentIndex(1);
+        table->setFocus();
+    };
 
     table=new QTreeView;
     table->setObjectName("changeTable");
@@ -266,7 +278,7 @@ ChangeView::ChangeView() {
 ChangeSelection ChangeView::selection() const {
     return {comparison && comparison->state==Comparison::Ready,scope->currentIndex()==1,kind->currentIndex()==1,
             metric->currentIndex()?SizeMetric::Apparent:SizeMetric::Allocated,
-            Comparison::Filter(filter->currentIndex())};
+            Comparison::Filter(filter->currentIndex()),kind->currentIndex()==2};
 }
 
 const Comparison::Group &ChangeView::selectedGroup() {
@@ -289,6 +301,7 @@ void ChangeView::setFormat(SizeFormat sizes) {
 
 void ChangeView::setReport(const Report *r,const Comparison *c,ChangeSelection restore,DriveFilter drives) {
     model->reset(nullptr,nullptr,nullptr,{});
+    summary->clear();
     filtered={};
     driveScope=std::move(drives);
     report=r;
@@ -304,7 +317,7 @@ void ChangeView::setReport(const Report *r,const Comparison *c,ChangeSelection r
     kind->setCurrentIndex(0);
     filter->setCurrentIndex(0);
     metric->setCurrentIndex(0);
-    for (int i=0;i<4;++i) {
+    for (int i=0;i<filter->count();++i) {
         filter->setTabText(i,directions[i]);
         filter->setTabToolTip(i,{});
     }
@@ -357,7 +370,7 @@ void ChangeView::setReport(const Report *r,const Comparison *c,ChangeSelection r
         restore.files=!changed(restore.history,false) && changed(restore.history,true);
     }
     scope->setCurrentIndex(c->snapshots && restore.history?1:0);
-    kind->setCurrentIndex(restore.files?1:0);
+    kind->setCurrentIndex(restore.summary?2:restore.files?1:0);
     metric->setCurrentIndex(c->apparent && restore.metric==SizeMetric::Apparent?1:0);
     filter->setCurrentIndex(int(restore.filter));
     pages->setCurrentIndex(1);
@@ -367,8 +380,13 @@ void ChangeView::setReport(const Report *r,const Comparison *c,ChangeSelection r
 void ChangeView::populate() {
     if (!comparison || comparison->state!=Comparison::Ready) return;
     const auto choice=selection();
-    const auto &group=selectedGroup();
-    model->reset(report,comparison,&group,choice);
+    filter->setVisible(!choice.summary);
+    net->setVisible(!choice.summary);
+    summary->setVisible(choice.summary);
+    // The summary needs only per-mount totals and the first five visible
+    // growing folders. Skip materializing a filtered comparison table.
+    const auto group=choice.summary?nullptr:&selectedGroup();
+    model->reset(report,comparison,group,choice);
     const auto totals=comparison->totals(choice.history,choice.metric,driveScope);
     if (totals) {
         net->setText(QString("%1 total   ").arg(choice.history?"Snapshot":"Live")+delta(*totals,model->format));
@@ -385,10 +403,26 @@ void ChangeView::populate() {
     if (selected.partial) limits<<"partial coverage";
     if (selected.condensed) limits<<"condensed list";
     if (comparison->uncertainSnapshots) limits<<"uncertain snapshot boundaries";
-    if (group.missingLengths) limits<<"missing lengths";
+    auto missing=[&](const Comparison::Group &g) {
+        if (!driveScope) return g.missingLengths;
+        for (Id i=0;i<g.missingByMount.size();++i)
+            if (g.missingByMount[i] && driveScope->includes(i)) return true;
+        return false;
+    };
+    if (group?group->missingLengths:missing(comparison->group(choice.history,true,choice.metric)) ||
+                                  missing(comparison->group(choice.history,false,choice.metric))) limits<<"missing lengths";
     coverage->setVisible(!limits.isEmpty());
     coverage->setText(limits.isEmpty()?QString():"Limited comparison  ·  "+limits.join(", ")+". Uncertain rows are omitted.");
     coverage->setToolTip("Skipped entries and unindexed children can hide changes. Complete folder subtotals can include condensed rows.");
+    if (choice.summary) {
+        table->hide();
+        empty->hide();
+        reveal->hide();
+        path->hide();
+        tip->setText("Select a folder to open it in Drive tree. Folder sizes can overlap. Moves can appear in both New and Gone.");
+        summary->populate(*report,*comparison,driveScope,choice,model->format);
+        return fit();
+    }
     tip->setText(choice.files?"A move or rename can appear as two changes. Hard links count once.":
                               "Folder totals can overlap. Moves and renames can appear as separate changes.");
     const bool hasRows=model->rowCount()>0;
@@ -404,6 +438,8 @@ void ChangeView::populate() {
         const QString scopeName=choice.history?"snapshot":"live";
         const QString text=choice.filter==Comparison::Changes?"No changes found in comparable %1 %2.":
                            choice.filter==Comparison::Unchanged?"No unchanged %1 %2 to show.":
+                           choice.filter==Comparison::Added?"No new %1 %2 in comparable paths.":
+                           choice.filter==Comparison::Gone?"No %1 %2 missing from comparable paths.":
                            choice.filter==Comparison::Growth?"No growth found in comparable %1 %2.":
                            "No reduction found in comparable %1 %2.";
         empty->setText(text.arg(scopeName,what));
@@ -419,13 +455,16 @@ void ChangeView::fit() {
                     before.toSecsSinceEpoch()==now.toSecsSinceEpoch()?"HH:mm:ss.zzz":"HH:mm:ss";
     period->setText(before.toString(date)+"  →  "+now.toString(date));
     period->setToolTip(before.toString(Qt::ISODateWithMs)+" → "+now.toString(Qt::ISODateWithMs));
+    if (selection().summary) return;
     auto &g=selectedGroup();
-    for (int i=0;i<4;++i) {
+    for (int i=0;i<filter->count();++i) {
         auto count=number(g.count(Comparison::Filter(i)));
         auto text=directions[i]+QString("  ")+count;
-        filter->setTabText(i,count.size()>6?directions[i]:text);
+        filter->setTabText(i,count.size()>6 || width()<960?directions[i]:text);
         filter->setTabToolTip(i,text);
     }
+    if (filter->sizeHint().width()+net->sizeHint().width()+24>width())
+        for (int i=0;i<filter->count();++i) filter->setTabText(i,directions[i]);
     const bool narrow=width()<970;
     table->setColumnHidden(Location,narrow);
     if (!narrow) table->setColumnWidth(Location,width()/5);

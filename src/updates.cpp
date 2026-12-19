@@ -16,6 +16,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QSocketNotifier>
+#include <QTime>
 #include <cerrno>
 #include <csignal>
 #include <fcntl.h>
@@ -24,12 +25,16 @@
 
 namespace lens {
 namespace {
+// Only retry reachability failures on scheduled automatic checks. A version
+// switch, a manual request and "Only on startup" are all one-shot choices.
+constexpr int retryMinutes[]={1,5,15};
 
 QString failure(const QString &code) {
     if (code == "selection") return "This release changed. Choose a version again to see the current list.";
     if (code == "conflict") return "Two releases disagree about the same build. Your copy is unchanged.";
     if (code == "downgrade") return "An older or conflicting build was offered. Your copy is unchanged.";
-    if (code == "offline" || code == "feed")
+    if (code == "feed") return "Couldn’t read the GitHub release list. Try again later.";
+    if (code == "offline")
         return "Couldn’t reach GitHub Releases. Check your connection and try again.";
     if (code == "limited") return "GitHub is limiting requests. Try again later.";
     if (code == "preferences") return "Update settings changed in another window. Reopen DiskLens to use them.";
@@ -269,6 +274,14 @@ void Updates::presentNotice() {
         pending=false;
         resultDialog=updateResult(owner,pendingResult);
         pendingResult.clear();
+        // The immediate startup check can finish before the installed
+        // notice. Show any newer offer only after this notice closes.
+        connect(resultDialog,&QDialog::finished,this,[this]{
+            if (state==State::Ready && !pending) {
+                pending=true;
+                notice.start(150);
+            }
+        });
         resultDialog->open();
     } else open();
 }
@@ -299,14 +312,19 @@ void Updates::applyPreferences(const QJsonObject &choices) {
 void Updates::schedule(bool initial) {
     periodic.stop();
     startup.stop();
-    if (!supported || browsing || working() || !preferences["automatic"].toBool() || state==State::Ready) return;
-    int hours=preferences["interval"].toInt();
-    if (initial) startup.start(3000);
-    else if (hours) periodic.start(hours*3600000);
+    const int hours=preferences["interval"].toInt();
+    if (initial || state!=State::Offline || !hours || !preferences["automatic"].toBool()) retry=0;
+    if (!supported || first || browsing || working() || !preferences["automatic"].toBool() || state==State::Ready) return;
+    // Queue the request on the next event loop turn after the launcher's
+    // handshake. The launcher owns networking, including on a slow connection.
+    if (initial) startup.start(0);
+    else if (hours) periodic.start(retry?retryMinutes[retry-1]*60000:hours*3600000);
 }
 
 void Updates::check(bool automatic) {
     if (!supported || first || browsing || working() || state==State::Ready) return;
+    automaticCheck=automatic;
+    if (!automatic) retry=0;
     startup.stop();
     periodic.stop();
     selection={};
@@ -376,6 +394,8 @@ void Updates::prepareVersion() {
     const auto item=dialog->versions->currentData().toJsonObject();
     if (!validOffer(item,preferences["include_prereleases"].toBool())) return;
     browsing=pending=false;
+    automaticCheck=false;
+    retry=0;
     selection=item;
     digest.clear();
     candidate=buildName(item);
@@ -416,7 +436,7 @@ bool Updates::receive(const QJsonObject &msg) {
         applyPreferences(choices);
         digest.clear();
         candidate.clear();
-        pending=false;
+        pending=!pendingResult.isEmpty();
         state=State::Current;
         detail="Update settings changed in another window. Review the current choices and check again.";
         saveError=false;
@@ -460,7 +480,14 @@ bool Updates::receive(const QJsonObject &msg) {
     } else if (type=="error") {
         const auto code=msg["code"].toString();
         if (listing) return false;
-        if (selection.isEmpty() && (code=="missing" || code=="channel")) {
+        if (code=="offline") {
+            const bool background=automaticCheck && selection.isEmpty() &&
+                (state==State::Checking || state==State::Downloading);
+            retry=background && retry<std::size(retryMinutes)?retry+1:0;
+            detail=state==State::Downloading?
+                "The download was interrupted. Check your connection to GitHub and try again.":failure(code);
+            state=State::Offline;
+        } else if (selection.isEmpty() && (code=="missing" || code=="channel")) {
             state=State::Current;
             detail=preferences["include_prereleases"].toBool()?
                 "No signed release is available yet.":"No signed stable release is available yet.";
@@ -470,7 +497,8 @@ bool Updates::receive(const QJsonObject &msg) {
         }
         selection={};
         digest.clear();
-        pending=false;
+        // A fast failure must not swallow the separate post-restart notice.
+        pending=!pendingResult.isEmpty();
         schedule();
     } else if (state==State::Checking || state==State::Downloading) {
         if (type=="checking") return true;
@@ -546,6 +574,14 @@ void Updates::render() {
         title="Keep DiskLens up to date?";
         description="DiskLens can check GitHub when you open the app and download verified updates in the background. You decide when to restart.";
         note="Scan data stays on this computer. Change these settings later by selecting the version in the footer.";
+    } else if (state==State::Offline) {
+        title="Update check unavailable";
+        description=detail;
+        note="Your installed version is unchanged.";
+        if (retry && periodic.isActive()) {
+            const auto next=QTime::currentTime().addMSecs(periodic.remainingTime()).toString("HH:mm");
+            note+=" DiskLens will retry automatically at "+next+".";
+        }
     } else if (state==State::Error) {
         title="Couldn’t update DiskLens";
         description=detail;
@@ -600,6 +636,7 @@ void Updates::render() {
     dialog->dismiss->setVisible(!first && !installing);
     dialog->releases->setVisible(!first && !browsing && (!supported || state==State::Error));
     dialog->check->setVisible(supported && !first && !ready && !installing && !browsing);
+    dialog->check->setText(state==State::Offline?"Try again":"Check for updates");
     dialog->install->setVisible(ready && !browsing);
     dialog->install->setText(downgrade?"Restart && downgrade":"Restart && install");
     dialog->install->setAccessibleName(downgrade?"Restart and downgrade":"Restart and install");

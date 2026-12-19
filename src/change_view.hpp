@@ -10,10 +10,12 @@ class QTabBar;
 class QTreeView;
 
 namespace lens {
+class ChangeSummary;
 struct ChangeSelection {
     bool chosen=false,history=false,files=false;
     SizeMetric metric=SizeMetric::Allocated;
     Comparison::Filter filter=Comparison::Changes;
+    bool summary=false;
 };
 
 class ChangeView final: public QWidget {
@@ -25,6 +27,7 @@ class ChangeView final: public QWidget {
     QLabel *title,*explanation,*period,*net,*coverage,*path,*empty,*tip;
     QPushButton *rescan,*reveal;
     QTreeView *table;
+    ChangeSummary *summary;
     const Comparison *comparison=nullptr;
     const Report *report=nullptr;
     DriveFilter driveScope;

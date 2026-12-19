@@ -431,6 +431,8 @@ def latest(key, edition, *, include_prereleases=False, current=None):
             raise failure
         if best and (current is None or best[0].number > current):
             return best
+        if str(exc) in ('offline', 'limited'):
+            raise
         raise UpdateError('feed') from exc
     # An Atom entry can describe an older release, a pre-release or a bare tag.
     # Compare only authenticated builds, never feed dates or title text.

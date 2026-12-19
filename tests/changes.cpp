@@ -12,6 +12,7 @@
 #include <QTabBar>
 #include <QTest>
 #include <QTreeView>
+#include <QTreeWidget>
 #include <cassert>
 
 using namespace lens;
@@ -41,6 +42,7 @@ void matching(Inventory disks) {
         r.perVolume.resize(2);
         for (Id v=0;v<2;++v) {
             auto &vol=r.volumes[v];
+            r.perVolume[v].bytes=vol.external?300:next?620:375;
             const auto root=r.add(vol.path,none,v,0,Root|Directory,0,0);
             auto folder=r.add("Music",root,v,0,Directory,0,0);
             r.add("same",folder,v,vol.external?300:next?500:100,0,0,300);
@@ -77,6 +79,9 @@ void matching(Inventory disks) {
     assert(result.path(b,files.at(Comparison::Growth,1))=="Storage/broken\xff");
     assert(result.path(b,files.at(Comparison::Reduction,2))=="Storage/broken\xfe");
     assert(result.path(b,files.rows[5])=="Storage/empty" && files.rows[5].before==none);
+    assert(files.count(Comparison::Added)==1 && files.count(Comparison::Gone)==1);
+    assert(result.path(b,files.at(Comparison::Added,0))=="Storage/empty");
+    assert(result.path(b,files.at(Comparison::Gone,0))=="Storage/old name/lost");
     // The devices reversed order. A lost path must follow its old mount,
     // including when the user switches between reduction and all changes.
     auto work=DriveScope::select(b,{0}),travel=DriveScope::select(b,{1});
@@ -85,6 +90,18 @@ void matching(Inventory disks) {
     assert(workRows.changed==6 && workRows.count(Comparison::Reduction)==3);
     assert(result.path(b,workRows.at(Comparison::Reduction,0))=="Storage/old name/lost");
     assert(workRows.at(Comparison::Changes,5).before==none);
+    assert(workRows.at(Comparison::Added,0)==files.at(Comparison::Added,0));
+    assert(workRows.at(Comparison::Gone,0)==files.at(Comparison::Gone,0));
+    assert(!travelRows.count(Comparison::Added) && !travelRows.count(Comparison::Gone));
+    const auto fileTotals=result.fileChanges(false,alloc,work);
+    assert(fileTotals.added.files==1 && !fileTotals.added.bytes);
+    assert(fileTotals.gone.files==1 && fileTotals.gone.bytes==120);
+    const auto others=fileTotals.types[unsigned(FileType::Unclassified)];
+    assert(others.before==320 && others.now==565);
+    assert(!result.fileChanges(false,alloc,travel).gone.files);
+    const auto totals=result.mountTotals(false,alloc);
+    assert(totals.size()==2 && totals[0]->before==300 && totals[0]->now==300);
+    assert(totals[1]->before==375 && totals[1]->now==620);
     assert(!travelRows.changed && travelRows.count(Comparison::Unchanged)==1);
     assert(result.path(b,travelRows.at(Comparison::Unchanged,0))=="Travel/Music/same");
     auto &lengths=result.group(false,true,apparent);
@@ -101,6 +118,7 @@ void matching(Inventory disks) {
     // Unknown inventory entries can't be assigned and remain conservative.
     auto unknown=compare(a,b,{}, {false,false,1});
     assert(unknown.partial && !unknown.totals(false,alloc,travel));
+    assert(!unknown.mountTotals(false,alloc)[0]);
     for (bool earlier:{true,false}) {
         auto &incomplete=earlier?a:b;
         auto &part=incomplete.perVolume[earlier?0:1];
@@ -111,6 +129,8 @@ void matching(Inventory disks) {
         assert(limited.coverage(work).partial && limited.coverage(work).condensed);
         assert(!limited.coverage(travel).partial && !limited.coverage(travel).condensed);
         assert(limited.totals(false,alloc,travel) && !limited.totals(false,alloc,work));
+        const auto parts=limited.mountTotals(false,alloc);
+        assert(parts[0] && !parts[1]);
         part.skipped=incomplete.total.skipped=part.hiddenFiles=0;
     }
     b.includeSnapshots=true;
@@ -246,6 +266,32 @@ void testChanges(const Inventory &drives,void (*preview)(QWidget &)) {
     assert(label("changeTotal")->text().contains("+40.4 GiB"));
     assert(label("changePath")->accessibleName()=="Changes/Games");
     preview(w);
+    auto summary=w.findChild<QWidget*>("changeSummary");
+    auto folders=w.findChild<QTreeWidget*>("summaryFolders");
+    auto types=w.findChild<QTreeWidget*>("summaryTypes");
+    auto byDrive=w.findChild<QTreeWidget*>("summaryDrives");
+    kind->setCurrentIndex(2);
+    QApplication::processEvents();
+    assert(summary->isVisible() && !filter->isVisible() && !table->isVisible());
+    assert(label("summaryNet")->text().contains("+40.4 GiB"));
+    assert(byDrive->topLevelItemCount()==1 && byDrive->topLevelItem(0)->data(0,Qt::UserRole+1)=="+40.4 GiB");
+    assert(folders->topLevelItemCount()==4 && folders->topLevelItem(0)->text(0)=="Games");
+    assert(types->topLevelItemCount()>1);
+    assert(button("summaryAdded")->text().contains("7.30 GiB") && button("summaryGone")->text().contains("11.6 GiB"));
+    preview(w);
+    folders->setCurrentItem(folders->topLevelItem(0));
+    QTest::keyClick(folders,Qt::Key_Return);
+    assert(tabs->currentIndex()==1 && w.findChild<QTreeView*>("tree")->currentIndex().data()=="Games");
+    tabs->setCurrentIndex(5);
+    button("summaryGone")->click();
+    assert(kind->currentIndex()==1 && filter->currentIndex()==Comparison::Gone);
+    assert(model->rowCount()==1 && row(0)=="Last render.mkv" && !button("changeTree")->isEnabled());
+    kind->setCurrentIndex(2);
+    button("summaryAdded")->click();
+    assert(model->rowCount()==1 && row(0)=="Import.raw" && button("changeTree")->isEnabled());
+    assert(filter->currentIndex()==Comparison::Added);
+    filter->setCurrentIndex(Comparison::Changes);
+    kind->setCurrentIndex(0);
     filter->setCurrentIndex(Comparison::Growth);
     assert(model->rowCount()==4 && row(0)=="Games");
     filter->setCurrentIndex(Comparison::Reduction);
@@ -283,6 +329,12 @@ void testChanges(const Inventory &drives,void (*preview)(QWidget &)) {
     scope->setCurrentIndex(1);
     assert(model->rowCount()==1 && row(0)=="Last week.img" && row(0,5)=="+2.80 GiB");
     assert(label("changeTotal")->text().contains("+2.80 GiB"));
+    kind->setCurrentIndex(2);
+    QApplication::processEvents();
+    assert(w.size()==QSize(840,680) && label("summaryNet")->text().contains("+2.80 GiB"));
+    assert(!button("summaryGone")->isEnabled() && !button("summaryAdded")->isEnabled());
+    assert(types->topLevelItemCount()==1 && types->topLevelItem(0)->data(0,Qt::UserRole+1)=="+2.80 GiB");
+    kind->setCurrentIndex(1);
     metric->setCurrentIndex(1);
     filter->setCurrentIndex(Comparison::Growth);
     button("home")->click();
@@ -299,6 +351,10 @@ void testChanges(const Inventory &drives,void (*preview)(QWidget &)) {
     assert(model->rowCount()==7);
     scan(3);
     assert(scans==4 && label("changeCoverage")->isVisible() && label("changeTotal")->text()=="Total unavailable");
+    kind->setCurrentIndex(2);
+    assert(label("summaryNet")->text()=="Total unavailable" && label("changeCoverage")->isVisible());
+    assert(byDrive->topLevelItem(0)->data(0,Qt::UserRole+1)=="—");
+    kind->setCurrentIndex(1);
     assert(model->rowCount()==6);
     filter->setCurrentIndex(Comparison::Changes);
     assert(!model->rowCount());
@@ -308,6 +364,7 @@ void testChanges(const Inventory &drives,void (*preview)(QWidget &)) {
     assert(scans==5 && !table->isVisible() && !model->rowCount());
     assert(button("compareAgain")->isVisible() && label("changeExplanation")->text().contains("options changed"));
     assert(label("changePath")->text().isEmpty() && label("changeTime")->toolTip().isEmpty());
+    assert(label("summaryNet")->text().isEmpty() && !folders->topLevelItemCount() && !types->topLevelItemCount());
     scan(1,true);
     assert(!scope->isVisible() && table->isVisible() && model->rowCount()==6);
     assert(row(0,5)=="−32.4 GiB");

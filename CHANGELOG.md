@@ -1,5 +1,14 @@
 # DiskLens release notes
 
+## 1.1.0beta7
+
+**Explore file age.** In **File types**, choose **File age** to see how much space files occupy by last modification date. Select a time range to open the matching files in **All items**.
+
+- **Changes** adds a summary of the folders that grew most, storage changes by file type and drive, and files that appeared or disappeared between scans.
+- **Automatic updates** start checking as soon as the AppImage updater is ready. If GitHub is unreachable, scheduled checks retry quietly after 1, 5 and 15 minutes. Manual checks and **Only on startup** stay one-shot.
+
+This is a pre-release. The 1.0.0 admin helper remains compatible.
+
 ## 1.1.0beta6
 
 **Five new themes.** Open **Settings → Themes** to preview Atlas, Aurora, Graphite, Sea Glass and The Developer alongside the original seven themes.

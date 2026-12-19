@@ -374,6 +374,9 @@ void apply(Theme id,unsigned highlight) {
     QLabel#changeTime, QLabel#changeHint { color:@muted; font-size:13px; }
     QLabel#changeCoverage { color:@focus; font-size:13px; font-weight:600; }
     QLabel#changeTotal { color:@secondary; font-weight:600; }
+    QLabel#changeCaption, QLabel#summaryNet { font-weight:600; }
+    QPushButton#summaryAdded, QPushButton#summaryGone { font-size:13px; font-weight:600; padding:7px 6px; }
+    QTreeWidget#summaryFolders:focus { border-color:@focus; }
     QComboBox#changeMetric { font-size:13px; font-weight:600; color:@link;
         padding:3px 25px 3px 9px; min-height:21px; border-radius:7px; }
     QComboBox#changeMetric:disabled { color:@muted; }
@@ -412,8 +415,8 @@ void apply(Theme id,unsigned highlight) {
     QPlainTextEdit#helperTerminal { font-size:13px; background:palette(base); }
     QTreeView::item { padding:0px 7px; height:35px; border:none; }
     QTreeWidget#typeTable::item { height:31px; }
-    QTreeWidget#typeTable:focus { border:1px solid @focus; }
-    QTreeWidget#typeTable QHeaderView::section { padding:8px 9px; }
+    QTreeWidget#typeTable:focus, QTreeWidget#ageChart:focus { border:1px solid @focus; }
+    QTreeWidget#typeTable QHeaderView::section, QTreeWidget#ageChart QHeaderView::section { padding:8px 9px; }
     QTreeView::item:hover { background:palette(button); }
     QTreeView::item:selected, QTreeView#tree::branch:selected, QTreeView#items::branch:selected,
     QTreeWidget#targetMounts::branch:selected {

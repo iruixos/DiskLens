@@ -2419,7 +2419,7 @@ void Window::setItemFilter(ItemFilter filter) {
     if (kind->count()>extra) kind->removeItem(extra);
     itemCategory=filter.category;
     if (itemCategory.active()) {
-        const auto label=typeName(itemCategory.type)+(itemCategory.history?" · Snapshots":" · Live");
+        const auto label=itemCategory.label();
         kind->setMinimumWidth(kind->fontMetrics().horizontalAdvance(label)+64);
         kind->addItem(label);
         kind->setCurrentIndex(extra);

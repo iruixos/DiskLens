@@ -40,7 +40,7 @@ class TypeView;
 class ChangeView;
 class Comparison;
 class DriveDashboard;
-inline constexpr auto version="1.1.0beta6";
+inline constexpr auto version="1.1.0beta7";
 inline constexpr int packageRevision=1;
 using SystemCall=std::function<QDBusPendingCall(const QDBusMessage &)>;
 class Window : public QWidget {
