@@ -14,6 +14,7 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDBusMessage>
 #include <QDBusUnixFileDescriptor>
 #include <QDialog>
@@ -77,6 +78,44 @@ void checkContrast(Theme id) {
     }
 }
 
+void checkVersionButton() {
+    QWidget owner;
+    owner.resize(840,680);
+    VersionButton button(&owner);
+    button.ensurePolished();
+    const auto base=button.sizeHint();
+    const auto installed=button.text();
+    auto pulse=button.findChild<QVariantAnimation*>("updatePulse");
+    int clicks=0;
+    QObject::connect(&button,&QAbstractButton::clicked,[&clicks]{++clicks;});
+    owner.show();
+    for (int width:{840,1280,840}) {
+        owner.resize(width,680);
+        button.setStatus(false,"1.2.0beta4",0);
+        const auto size=button.sizeHint();
+        assert(size.height()==base.height() && button.minimumSizeHint()==base);
+        assert(width==840?size==base:size.width()>base.width());
+        button.resize(size);
+        for (int percent:{0,1,29,99,100}) {
+            button.setStatus(false,"1.2.0beta4",percent);
+            const auto action=percent==100?"verifying":"downloading";
+            const auto text=QString("DiskLens 1.2.0beta4 %1… (%2%)").arg(action).arg(percent);
+            assert(button.text()==text && button.toolTip().contains(text));
+            assert(button.accessibleName().contains(text) && button.sizeHint()==size);
+            assert(pulse->state()==QAbstractAnimation::Stopped);
+            assert(!button.grab().isNull());
+        }
+        QTest::keyClick(&button,Qt::Key_Return);
+        button.setStatus(true);
+        assert(button.sizeHint()==base && button.text()==installed && button.toolTip().contains("Update ready"));
+        button.setStatus(false,"1.0.0 r2",43);
+        assert(button.text().contains("1.0.0 r2 downloading… (43%)"));
+        button.setStatus(false);
+        assert(button.sizeHint()==base && button.text()==installed && !button.toolTip().contains("%"));
+    }
+    assert(clicks==3);
+}
+
 void checkVersionGroups() {
     QWidget owner;
     owner.resize(840,680);
@@ -86,7 +125,9 @@ void checkVersionGroups() {
         return UpdateDialog::VersionChoice{name,{{"version",name},{"prerelease",preview},{"latest",latest}}};
     };
     const auto latest=build("1.0.10",false,true),older=build("1.0.9");
-    const auto beta=build("1.1.0beta1",true),numericPreview=build("1.2.0",true);
+    auto beta=build("1.1.0beta1",true);
+    const auto numericPreview=build("1.2.0",true);
+    beta.publishedAt=QDateTime(QDate(2026,12,18),QTime(23,47)).toUTC().toString(Qt::ISODate);
     // The supervisor can interleave older stable releases with previews.
     dialog.setVersions({latest,numericPreview,beta,older});
     assert(box->count()==6 && box->currentIndex()==1);
@@ -98,6 +139,9 @@ void checkVersionGroups() {
     assert(box->itemData(1).toJsonObject()==latest.offer && box->itemData(2).toJsonObject()==older.offer);
     assert(box->itemData(4).toJsonObject()==numericPreview.offer && box->itemData(5).toJsonObject()==beta.offer);
     assert(box->itemText(1).contains("Latest stable") && box->itemText(4).contains("Pre-release"));
+    assert(box->itemText(1).endsWith("Date unavailable") && box->itemText(5).endsWith("18 Dec 2026"));
+    assert(box->itemData(5,Qt::ToolTipRole).toString().contains("23:47"));
+    assert(box->itemData(5,Qt::AccessibleTextRole).toString().contains("Published 18 Dec 2026"));
     box->setCurrentIndex(2);
     QTest::keyClick(box,Qt::Key_Down);
     assert(box->currentIndex()==4);
@@ -118,8 +162,10 @@ void checkVersionGroups() {
     box->hidePopup();
     dialog.hide();
 
+    beta.publishedAt="invalid";
     dialog.setVersions({latest,beta});
     assert(box->currentIndex()==3 && box->currentData().toJsonObject()==beta.offer);
+    assert(box->currentText().endsWith("Date unavailable"));
     dialog.setVersions({beta});
     assert(box->count()==1 && box->currentIndex()==0 && box->itemText(0).contains("Pre-release"));
     dialog.setVersions({latest,older});
@@ -332,6 +378,7 @@ void checkDial(Theme id) {
 
 void testThemes(const Inventory &drives,void (*preview)(QWidget &)) {
     assert(theme::current()==Theme::Dark);
+    checkVersionButton();
     checkVersionGroups();
     checkRepaints();
     checkMapTiles(128);

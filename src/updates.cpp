@@ -63,13 +63,17 @@ QString buildName(const QJsonObject &item) {
     return item["version"].toString()+revision(item["revision"].toInt());
 }
 
-bool validOffer(const QJsonObject &item,bool previews) {
+bool validBuild(const QJsonObject &item,bool allowPreview=true) {
     static const QRegularExpression versionPattern(R"(^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(?:-?(alpha|beta|rc)\.?[1-9][0-9]{0,8})?$)");
     static const QRegularExpression hashPattern("^[a-f0-9]{64}$");
     const auto match=versionPattern.match(item["version"].toString());
-    return match.hasMatch() && item["revision"].toInt()>0 &&
-           hashPattern.match(item["id"].toString()).hasMatch() && item["prerelease"].isBool() &&
-           (item["prerelease"].toBool()?previews:match.captured(1).isEmpty());
+    return match.hasMatch() && item["revision"].toInt()>0 && hashPattern.match(item["id"].toString()).hasMatch() &&
+           (allowPreview || match.captured(1).isEmpty());
+}
+
+bool validOffer(const QJsonObject &item,bool previews) {
+    const bool early=item["prerelease"].toBool();
+    return item["prerelease"].isBool() && (!early || previews) && validBuild(item,early);
 }
 
 QString partialList(const QString &code) {
@@ -230,6 +234,7 @@ bool Updates::eventFilter(QObject *obj,QEvent *event) {
             if (pending) notice.start(150);
         }
         if (event->type()==QEvent::Resize) {
+            if (state==State::Downloading) button_->updateGeometry();
             if (dialog && dialog->isVisible()) dialog->fit();
             if (resultDialog) fitResult(resultDialog);
         }
@@ -306,6 +311,7 @@ void Updates::check(bool automatic) {
     periodic.stop();
     selection={};
     digest.clear();
+    candidate.clear();
     state=State::Checking;
     render();
     send({{"type","check"},{"automatic",automatic}});
@@ -350,14 +356,16 @@ bool Updates::receiveVersions(const QJsonObject &msg) {
     QSet<QString> ids;
     QList<UpdateDialog::VersionChoice> choices;
     for (const auto &entry:msg["items"].toArray()) {
-        const auto item=entry.toObject();
+        auto item=entry.toObject();
+        // Display metadata must never become part of an install approval or change a selection.
+        const auto published=item.take("published_at").toString();
         const auto id=item["id"].toString();
         if (!validOffer(item,preferences["include_prereleases"].toBool()) ||
             !item["latest"].isBool() || !item["downgrade"].isBool() || ids.contains(id) ||
             (item["latest"].toBool() && item["prerelease"].toBool()) ||
             buildName(item)==QString(version)+revision(packageRevision)) return false;
         ids.insert(id);
-        choices.append({buildName(item),item});
+        choices.append({buildName(item),item,published});
     }
     dialog->setVersions(choices);
     return true;
@@ -467,12 +475,18 @@ bool Updates::receive(const QJsonObject &msg) {
     } else if (state==State::Checking || state==State::Downloading) {
         if (type=="checking") return true;
         if (type=="progress") {
-            const int received=msg["received"].toInt(),total=msg["total"].toInt();
-            if (received<0 || total<=0 || received>total) return false;
+            const int received=msg["received"].toInt(-1),total=msg["total"].toInt();
+            if (!validBuild(msg) || received<0 || total<=0 || total>512*1024*1024 || received>total ||
+                (!candidate.isEmpty() && buildName(msg)!=candidate) ||
+                (!selection.isEmpty() && msg["id"]!=selection["id"]) ||
+                (state==State::Downloading && (msg["id"].toString()!=digest ||
+                    total!=downloadTotal || received<downloaded))) return false;
+            candidate=buildName(msg);
+            digest=msg["id"].toString();
+            downloaded=received;
+            downloadTotal=total;
             state=State::Downloading;
-            detail=QString("%1 of %2").arg(amount(received),amount(total));
-            dialog->progress->setValue(int(100LL*received/total));
-        } else if (type=="current" && selection.isEmpty()) {
+        } else if (type=="current" && state==State::Checking && selection.isEmpty()) {
             state=State::Current;
             detail=!preferences["include_prereleases"].toBool() && QString(version).contains(QRegularExpression("[a-z]"))?
                 "You’re running a pre-release. Use Choose version to return to stable.":
@@ -480,6 +494,7 @@ bool Updates::receive(const QJsonObject &msg) {
             schedule();
         } else if (type=="ready") {
             if (!validOffer(msg,preferences["include_prereleases"].toBool()) ||
+                (state==State::Downloading && (msg["id"].toString()!=digest || buildName(msg)!=candidate)) ||
                 !msg["leave_previews"].isBool() || (msg["leave_previews"].toBool() && msg["prerelease"].toBool()) ||
                 msg["selected"].toBool() != !selection.isEmpty() ||
                 (selection.isEmpty() && msg["downgrade"].toBool())) return false;
@@ -505,7 +520,9 @@ void Updates::render() {
     const auto current=QString(version)+revision(packageRevision);
     const auto chosen=dialog->versions->currentData().toJsonObject();
     const bool available=browsing && !listing && !chosen.isEmpty();
-    button_->setReady(ready);
+    const bool downloading=state==State::Downloading;
+    const int percent=downloading?int(100LL*downloaded/downloadTotal):-1;
+    button_->setStatus(ready,downloading?candidate:QString(),percent);
     QString title="DiskLens "+current, description, warning;
     QString note="Only the AppImage is updated. Manage the optional admin helper separately in Settings → About.";
     if (browsing) {
@@ -548,9 +565,10 @@ void Updates::render() {
     } else if (state==State::Checking) {
         description=selection.isEmpty()?"Checking GitHub for signed releases…":
             "Verifying the selected release of DiskLens "+candidate+"…";
-    } else if (state==State::Downloading) {
-        title=selection.isEmpty()?"Downloading update":"Downloading DiskLens "+candidate;
-        description=detail;
+    } else if (downloading) {
+        title=(percent==100?"Verifying DiskLens ":"Downloading DiskLens ")+candidate;
+        description=QString("%1 of %2 (%3%)").arg(amount(downloaded),amount(downloadTotal)).arg(percent);
+        dialog->progress->setValue(percent);
     } else if (state==State::Current) {
         description=detail;
     } else {
@@ -573,7 +591,7 @@ void Updates::render() {
     dialog->prepare->setVisible(available);
     dialog->prepare->setText(chosen["downgrade"].toBool()?"Prepare downgrade":"Prepare update");
     dialog->refresh->setVisible(browsing);
-    dialog->progress->setVisible(state==State::Downloading);
+    dialog->progress->setVisible(downloading);
     dialog->preferences->setVisible(supported && !installing && !browsing);
     dialog->preferences->setEnabled(!working());
     dialog->automatic->setVisible(!first);

@@ -1,5 +1,14 @@
 # DiskLens release notes
 
+## 1.1.0beta4
+
+**Follow downloads in the footer.** DiskLens shows the version being downloaded and the percentage beside it. Click the version to open the update window, or close the window and keep using DiskLens.
+
+- At 100%, DiskLens verifies the download. The usual reminder appears when the update is ready to install. You still choose when to restart.
+- **Choose version…** shows each release’s publication date in your local time. Hover over a build for the time of day. If GitHub can’t provide a date, you can still select the verified build.
+
+This is a pre-release. Choosing a stable version and installing it turns off **Include pre-releases** and keeps your update schedule.
+
 ## 1.1.0beta3
 
 **Stable releases and pre-releases now have separate sections.** Click the version in the footer, then open **Choose version…**. When both kinds are available, stable builds appear first with a shield icon. Pre-releases appear below a divider with a stacked layers icon.

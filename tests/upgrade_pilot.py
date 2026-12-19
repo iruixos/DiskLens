@@ -55,7 +55,12 @@ class FixtureConnection:
         # The feed and Latest routes are independent of the signed labels.
         root = '/iruixos/DiskLens/releases'
         content, location = None, None
-        if self.host == 'github.com':
+        if self.host == 'api.github.com':
+            assert self.path == '/repos' + root + '?per_page=30'
+            content = json.dumps([dict(tag_name=(folder / 'github-tag').read_text(),
+                                       published_at=f'2026-12-{day}T12:34:56Z', draft=False)
+                                  for folder, day in ((stable, 18), (preview, 19)) if folder.exists()]).encode()
+        elif self.host == 'github.com':
             if self.path == root + '.atom' and (Path.home() / "releases.atom").exists():
                 content = (Path.home() / 'releases.atom').read_bytes()
             elif self.path == root + '/latest/download/' + name and stable.exists():
@@ -69,7 +74,9 @@ class FixtureConnection:
         else:
             assert self.host == 'release-assets.githubusercontent.com'
             content = (Path.home() / self.path.lstrip('/')).read_bytes()
-        if content is None:
+        if self.host == 'api.github.com' and (Path.home() / 'rate-limit').exists():
+            data = b'HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n'
+        elif content is None:
             status = '302 Found\r\nLocation: ' + location if location else '404 Not Found'
             data = f'HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n'.encode()
         else:
@@ -81,8 +88,18 @@ class FixtureConnection:
             # Give the offscreen event loop a chance to paint an intermediate chunk.
             read = result.read1
             def paced(size):
-                if result.length and result.length < len(content):
-                    time.sleep(.03)
+                # Hold one real byte boundary long enough to show progress, even
+                # with the production updater's 200 ms reporting interval.
+                received = len(content) - result.length
+                mark = (len(content)*29 + 99)//100
+                if received < mark:
+                    size = min(size, mark - received)
+                    if received and size == mark - received:
+                        time.sleep(.22)
+                elif received == mark:
+                    time.sleep(.3)
+                    if (Path.home() / 'interrupt').exists():
+                        raise TimeoutError
                 return read(size)
             result.read1 = paced
         return result
@@ -165,7 +182,7 @@ def exercise(work, images, screenshots, fuse):
     profile = home / '.config/iruixos-disklens-updates.json'
     requests = home / 'requests'
     env = dict(HOME=str(home), TMPDIR=str(runtime), XDG_RUNTIME_DIR=str(runtime), PATH='/usr/bin:/bin',
-               LANG='C.UTF-8', QT_QPA_PLATFORM='offscreen', QT_SCALE_FACTOR='1.25',
+               LANG='C.UTF-8', TZ='UTC', QT_QPA_PLATFORM='offscreen', QT_SCALE_FACTOR='1.25',
                DBUS_SESSION_BUS_ADDRESS='unix:path=/no-test-bus', DBUS_SYSTEM_BUS_ADDRESS='unix:path=/no-test-bus')
     if screenshots:
         screenshots.mkdir(parents=True, exist_ok=True)
@@ -182,8 +199,10 @@ def exercise(work, images, screenshots, fuse):
             if row.startswith(b'PNG ') and screenshots:
                 _, key, payload = row.split(b' ')
                 assert key in (b'update-choice', b'update-ready', b'update-installed', b'update-settings',
-                               b'update-progress', b'update-versions', b'update-groups', b'update-downgrade')
-                if version in ('', VERSION) or key in (b'update-versions', b'update-groups', b'update-downgrade'):
+                               b'update-progress', b'update-versions', b'update-groups', b'update-downgrade',
+                               b'update-footer', b'update-footer-compact', b'update-footer-downgrade')
+                if version in ('', VERSION) or key in (b'update-versions', b'update-groups', b'update-downgrade',
+                                                        b'update-footer-downgrade'):
                     (screenshots / (key.decode() + '.png')).write_bytes(base64.b64decode(payload))
             else:
                 trace.append(row.decode(errors='replace'))
@@ -241,7 +260,14 @@ def exercise(work, images, screenshots, fuse):
     original = install(BASE)
     publish(PREVIEW, 'preview')
     choices(early=True)
+    (home / 'interrupt').touch()
+    log = scenario('interrupted', 'INTERRUPTED', PREVIEW)
+    assert '.AppImage' in log and 'api.github.com' not in log
+    assert not list(apps.glob('.disklens-*/partial')) and not list(apps.glob('.disklens-*/pending'))
+    same(original)
+    (home / 'interrupt').unlink()
     log = scenario('defer', 'LATER', PREVIEW)
+    assert 'api.github.com' not in log
     assert '/releases.atom' in log and '/download/preview-without-a-version/' in log
     pending, = apps.glob('.disklens-*/pending')
     assert sha256(pending.read_bytes()).digest() == sha256(images[PREVIEW].read_bytes()).digest()
@@ -255,6 +281,7 @@ def exercise(work, images, screenshots, fuse):
     publish(PREVIEW, 'preview', tag)
     choices(early=True)
     log = scenario('install', 'UPDATED', PREVIEW)
+    assert 'api.github.com' not in log
     assert f'/download/{tag}/' in log and '.AppImage' in log
     same(sha256(images[PREVIEW].read_bytes()).digest())
     choices(False)
@@ -270,14 +297,17 @@ def exercise(work, images, screenshots, fuse):
     if extra:
         publish(extra, 'preview', releases.release_label(extra, 1))
     choices(False)
+    (home / 'rate-limit').touch()
     log = scenario('pick-back', 'UNCHANGED', PRIOR)
-    assert '.AppImage' not in log
+    assert '.AppImage' not in log and log.count('api.github.com') == 1
     same(original)
     choices(early=True)
     log = scenario('pick-later', 'DEFERRED', PRIOR, PILOT_OTHER=extra)
+    assert log.count('api.github.com') == 2  # open, Refresh, then cached on reopening
     assert '/releases.atom' in log and '.AppImage' in log
     assert json.loads(profile.read_text())['include_prereleases']
     same(original)
+    (home / 'rate-limit').unlink()
     log = scenario('pick-stable', 'UPDATED', PRIOR, PILOT_OTHER=extra)
     assert '.AppImage' not in log and '/releases.atom' in log
     same(sha256(images[PRIOR].read_bytes()).digest())

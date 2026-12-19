@@ -59,6 +59,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_numerical_version_and_latest_download(self):
         item, _, _ = self.release()
+        self.assertEqual(item.label, self.doc['tag'])
         self.assertGreater(item.number, releases.order('2.0.9', 25))
         self.assertLess(item.number, releases.order('2.0.10', 2))
         self.assertEqual(item.url, 'https://github.com/iruixos/DiskLens/releases/latest/download/'
@@ -487,6 +488,35 @@ class ReleaseTests(unittest.TestCase):
             connection.return_value.request.side_effect = TimeoutError
             with self.assertRaisesRegex(UpdateError, 'offline'):
                 releases.metadata(releases.NAME, releases.LIMIT)
+
+    def test_picker_dates_use_publication_time_and_only_valid_rows(self):
+        stamp = '2026-12-19T04:01:02Z'
+        rows = [dict(tag_name='release-1.0.0', created_at='2025-01-01T00:00:00Z',
+                     updated_at='2027-04-01T00:00:00Z', published_at=stamp),
+                dict(tag_name='early', prerelease=True, published_at=stamp),
+                dict(tag_name='edited', updated_at=stamp), dict(tag_name='draft', draft=True, published_at=stamp),
+                dict(tag_name='bad-day', published_at='2026-02-29T00:00:00Z'),
+                dict(tag_name='url/path', published_at=stamp), dict(tag_name='bad', published_at=42), None]
+        with patch('releases.read_small', return_value=json.dumps(rows).encode()) as request:
+            self.assertEqual(releases.publication_dates(), {'release-1.0.0': stamp, 'early': stamp})
+            request.assert_called_once_with('https://api.github.com/repos/iruixos/DiskLens/releases?per_page=30',
+                                            2*1024*1024, 'missing')
+            for invalid in [b'{}', b'not json', b'\xff', b'[{"a":1,"a":2}]', json.dumps(rows * 4).encode()]:
+                request.return_value = invalid
+                with self.assertRaises(UpdateError):
+                    releases.publication_dates()
+
+    def test_dates_do_not_expand_allowed_asset_hosts(self):
+        with patch('http.client.HTTPSConnection') as connection:
+            reply = connection.return_value.getresponse.return_value.__enter__.return_value
+            reply.status = 302
+            for source, target in [(releases.DATES_URL, releases.ROOT),
+                                   (releases.ROOT + '.atom', releases.DATES_URL),
+                                   ('https://api.github.com/other', releases.ROOT)]:
+                reply.getheader.return_value = target
+                with self.assertRaisesRegex(UpdateError, 'redirect'):
+                    releases.read_small(source, 1024, 'missing')
+            self.assertEqual(connection.call_count, 2)
 
     def test_missing_file_after_redirect_identifies_the_requested_asset(self):
         item, _, _ = self.release()

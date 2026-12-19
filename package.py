@@ -16,7 +16,7 @@ DOCUMENTATION = ["README.md", "CHANGELOG.md", "UPDATES.md", "LICENSE", "THIRD_PA
                  "docs/source-files.tsv", *(f"docs/{name}.png" for name in (
     "ready", "pending", "admin-ready", "profile", "profile-custom", "home", "standard-empty",
     "update-choice", "update-settings", "update-progress", "update-ready", "update-installed",
-    "update-versions", "update-downgrade",
+    "update-versions", "update-downgrade", "update-footer",
     "overview", "tree", "items", "admin-scan", "progress", "progress-paused", "progress-waiting",
     "progress-stopping", "circular", "pyramid", "disk-stack",
     "snapshots", "targets", "picker", "folder", "mounts", "settings", "settings-dashboard",

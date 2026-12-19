@@ -1,22 +1,30 @@
 # Publishing DiskLens AppImage updates
 
-**DiskLens 1.1.0 Beta 3** uses the signed `preview` channel. A writable 1.0.0 AppImage can receive this build when **Include pre-releases** is enabled. Stable-only installations stay on stable releases. Builds earlier than 0.10.0alpha3 require a manual upgrade.
+**DiskLens 1.1.0 Beta 4** uses the signed `preview` channel. A writable 1.0.0 AppImage can receive this build when **Include pre-releases** is enabled. Stable-only installations stay on stable releases. Builds earlier than 0.10.0alpha3 require a manual upgrade.
 
 The desktop checks [iruixos/DiskLens](https://github.com/iruixos/DiskLens). It needs a published release with signed assets. A missing release leaves the running copy alone.
 
 ## What to publish
 
-Source paths in this guide refer to the matching source ZIP. Unpack `DiskLens-1.1.0beta3-source.zip` and commit the contents of its top-level folder, including `LICENSE`, `sign_updates.py`, `packaging/updater/` with `public.pem`, [CHANGELOG.md](CHANGELOG.md), docs and tests. Exclude `build/`, `dist/`, private keys, passwords, tokens and local update state. Keep the encrypted private key and passphrase outside the repository and release folders. Back them up separately in secure locations.
+Source paths in this guide refer to the matching source ZIP. Unpack `DiskLens-1.1.0beta4-source.zip` and commit the contents of its top-level folder, including `LICENSE`, `sign_updates.py`, `packaging/updater/` with `public.pem`, [CHANGELOG.md](CHANGELOG.md), docs and tests. Exclude `build/`, `dist/`, private keys, passwords, tokens and local update state. Keep the encrypted private key and passphrase outside the repository and release folders. Back them up separately in secure locations.
 
-Create a draft GitHub Release with the tag **`beta-1.1.0-3`** at the matching source commit on **`beta/1.1`**. Use the [beta changelog entry](CHANGELOG.md#110beta3) as its description. Upload **all 15 files** directly from the signed `dist/1.1.0beta3/` folder. Leave the filenames intact. The following three assets power in-app updates.
+Before tagging, check that the remote beta branch contains the commit you just built. Run these commands in your beta checkout after pushing. Look for a clean working tree and matching commit IDs in the last two lines.
+
+```sh
+git status --short --branch
+git rev-parse HEAD
+git ls-remote origin refs/heads/beta/1.1
+```
+
+Create a draft GitHub Release with the tag **`beta-1.1.0-4`** at the matching source commit on **`beta/1.1`**. Use the [beta changelog entry](CHANGELOG.md#110beta4) as its description. Upload **all 15 files** directly from the signed `dist/1.1.0beta4/` folder. Leave the filenames intact. The following three assets power in-app updates.
 
 | Required asset | Purpose |
 | --- | --- |
-| `DiskLens-1.1.0beta3-x86_64.AppImage` | Final portable Linux desktop, including the pacman, DEB and RPM helper packages |
+| `DiskLens-1.1.0beta4-x86_64.AppImage` | Final portable Linux desktop, including the pacman, DEB and RPM helper packages |
 | `updates-v1.json` | Signed version, channel, expiry, exact filename, byte count and SHA-256 |
 | `updates-v1.json.sig` | 64-byte Ed25519 signature over the exact JSON bytes |
 
-Keep both `DiskLens-1.1.0beta3-source.zip` and `DiskLens-1.1.0beta3-third-party-sources.tar` alongside the AppImage. The first contains the app and helper. The second supplies the [bundled library and runtime sources](THIRD_PARTY.md). GitHub’s automatic source downloads cover the tagged repository only.
+Keep both `DiskLens-1.1.0beta4-source.zip` and `DiskLens-1.1.0beta4-third-party-sources.tar` alongside the AppImage. The first contains the app and helper. The second supplies the [bundled library and runtime sources](THIRD_PARTY.md). GitHub’s automatic source downloads cover the tagged repository only.
 
 The remaining ten files are four `.sha256` files, `SHA256SUMS`, the native executable and tarball and three [standalone helper packages](README.md#standalone-helper-packages). Only the AppImage is an automatic update target. The helper packages are embedded before signing. Users can install a helper separately in Settings. Upload each file individually so the updater can find it.
 
@@ -95,7 +103,7 @@ Only `verify --github` contacts GitHub from the signer. It compares the public m
 
 - Stable checks use [GitHub’s Latest download links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) under `https://github.com/iruixos/DiskLens/releases/latest/download/`. [Latest](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) excludes drafts and pre-releases.
 - With **Include pre-releases** enabled, a pre-release installation first takes a newer signed stable build if available. Otherwise DiskLens also reads [releases.atom](https://github.com/iruixos/DiskLens/releases.atom), tries up to five distinct release tags from this repository and chooses the highest compatible authenticated version. This works before the first stable release. Feed titles, dates and tags never determine version order.
-- Use `release-x.y.z` for stable tags and `beta-x.y.z-N` for betas. The signer derives `beta-1.1.0-2` from `1.1.0beta2` and `beta-1.1.0-3` from `1.1.0beta3`. The client discovers actual tags from the feed.
+- Use `release-x.y.z` for stable tags and `beta-x.y.z-N` for betas. The signer derives `beta-1.1.0-3` from `1.1.0beta3` and `beta-1.1.0-4` from `1.1.0beta4`. The client discovers actual tags from the feed.
 
 For a live test, use a separate writable copy of the 1.0.0 AppImage. Check with **Include pre-releases** off first. It should ignore the beta. Enable the option and check again. Try **Later**, then select the pulsing version and **Restart & install**. Confirm the new version and bundled notes, then close and relaunch. The confirmation should appear only once.
 
@@ -105,7 +113,9 @@ On the beta copy, choose **Choose version… → Latest stable → Prepare downg
 
 The picker reads Latest plus up to ten recent Atom links on demand. It displays up to ten verified alternatives for the current edition. When both channels have results, stable builds come first and pre-releases follow under a separate heading. Numeric versions ahead of Latest require preview consent and appear under **Pre-releases**.
 
-Signed tag metadata can be reused for five minutes in memory. **Refresh** requests a fresh list. An incomplete result carries a warning. The picker rechecks the chosen signed metadata before downloading. Neither the tag nor an arbitrary path from the desktop can authorize a downgrade.
+When the picker has verified choices, it can request publication dates from the [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#list-releases). One unauthenticated request covers up to 30 recent releases. The picker matches the GitHub tag or the signed label for Latest and displays `published_at` in local time. A missing date leaves the signed choice available. These dates have no role in ordering, signature checks or install approval. Startup, periodic checks and downloads skip this request.
+
+Signed tag metadata and publication dates can be reused for five minutes in memory. **Refresh** requests a fresh list. An incomplete result carries a warning. The picker rechecks the chosen signed metadata before downloading. Neither the tag nor an arbitrary path from the desktop can authorize a downgrade.
 
 Normal checks can only advance. A manual switch requires a separate request and explicit restart approval for the same digest. Existing automatic rollback protection stays in place. To keep a release selectable, leave its original AppImage, manifest and signature available. Expired or incompatible versions cannot be installed.
 
@@ -116,6 +126,8 @@ Normal checks can only advance. A manual switch requires a separate request and 
 The installer (`packaging/updater/installation.py`) checks the outer file identity, ownership, permissions and locks. Keep the executable in a directory you own where other accounts cannot write. Hard-linked files, read-only locations and unsupported environments require a manual update. Avoid using two tools to update the same copy.
 
 After locking its staging directory, the installer removes any interrupted partial download before checking free space. It keeps the verified pending image and rollback files during this cleanup.
+
+From Beta 4, progress messages include the version, revision and byte count from the signed manifest. The footer and update window show the same percentage during scheduled checks, manual checks and selected version changes. The installed version returns when the transfer finishes or stops. The ready reminder requires successful verification.
 
 The installer stages a verified executable in an owner-only `.disklens-update-…` directory beside the AppImage. It rechecks the signed metadata, file identities and hashes before replacement. After explicit approval and a clean exit it uses Linux atomic file exchange, preserves the launch path and opens the new image without scan arguments. A failed startup restores the previous copy if the identities and locks still match. A slow process is left to finish without starting another GUI. A known failed build is blocked from an automatic retry.
 

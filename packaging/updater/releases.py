@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 import hashlib
 import http.client
 import json
@@ -16,6 +17,8 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 from xml.etree import ElementTree
 
 ROOT = 'https://github.com/iruixos/DiskLens/releases'
+DATES_URL = 'https://api.github.com/repos/iruixos/DiskLens/releases?per_page=30'
+DATES_TIMEOUT = 4
 HOSTS = {'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}
 EDITIONS = ('x86_64', 'x86_64-v2', 'x86_64-v3', 'x86_64-v4')
 LIMIT = 65536
@@ -92,6 +95,8 @@ class Release:
     digest: str
     name: str
     source_tag: str | None = None
+    # Latest uses a tag-independent URL. Retain its signed label for display metadata only.
+    label: str = field(default='', compare=False)
 
     @property
     def url(self):
@@ -149,7 +154,7 @@ def authenticate(raw, signature, key, edition, *, source_tag=None, allow_preview
         require(item['name'] == name and type(size) is int and 20 <= size <= MAX_SIZE)
         require(isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest))
         if build == edition:
-            chosen = Release(version, rev, size, digest, name, source_tag)
+            chosen = Release(version, rev, size, digest, name, source_tag, doc['tag'])
     require(chosen, 'edition')
     return chosen
 
@@ -157,15 +162,18 @@ def authenticate(raw, signature, key, edition, *, source_tag=None, allow_preview
 @contextmanager
 def response(url, maximum, *, exact=False, missing='missing'):
     """HTTPS only, with a bounded set of GitHub asset redirects and no ambient credentials."""
+    dates = url == DATES_URL
     for _ in range(5):
         parsed = urlsplit(url)
-        require(parsed.scheme == 'https' and parsed.netloc in HOSTS and not parsed.fragment, 'redirect')
+        require(parsed.scheme == 'https' and (dates or parsed.netloc in HOSTS) and not parsed.fragment, 'redirect')
         path = parsed.path + ('?' + parsed.query if parsed.query else '')
-        conn = http.client.HTTPSConnection(parsed.hostname, timeout=15, context=ssl.create_default_context())
+        conn = http.client.HTTPSConnection(parsed.hostname, timeout=DATES_TIMEOUT if dates else 15,
+                                           context=ssl.create_default_context())
         try:
             conn.request('GET', path, headers={'User-Agent': 'DiskLens-Updater', 'Accept-Encoding': 'identity'})
             with conn.getresponse() as reply:
                 if reply.status in (301, 302, 303, 307, 308):
+                    require(not dates, 'redirect')
                     location = reply.getheader('Location')
                     require(location and len(location) <= 8192, 'redirect')
                     url = urljoin(url, location)
@@ -192,7 +200,7 @@ def response(url, maximum, *, exact=False, missing='missing'):
 def read_small(url, limit, missing):
     with response(url, limit, missing=missing) as reply:
         raw = bytearray()
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + (DATES_TIMEOUT if url == DATES_URL else 30)
         while len(raw) <= limit:
             chunk = reply.read1(limit + 1 - len(raw))
             if not chunk:
@@ -201,6 +209,30 @@ def read_small(url, limit, missing):
             raw.extend(chunk)
         require(len(raw) <= limit)
         return bytes(raw)
+
+
+def publication_dates():
+    """Optional picker labels. GitHub Atom's updated time can reflect later edits."""
+    raw = read_small(DATES_URL, 2 * 1024 * 1024, 'missing')
+    try:
+        rows = json.loads(raw.decode('utf-8'), object_pairs_hook=unique)
+    except (ValueError, RecursionError) as exc:
+        raise UpdateError('invalid') from exc
+    require(isinstance(rows, list) and len(rows) <= 30)
+    dates = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get('draft'):
+            continue
+        tag, stamp = row.get('tag_name'), row.get('published_at')
+        if not valid_tag(tag) or not isinstance(stamp, str) or not re.fullmatch(
+                r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', stamp):
+            continue
+        try:
+            datetime.fromisoformat(stamp[:-1])
+        except ValueError:
+            continue
+        dates[tag] = stamp
+    return dates
 
 
 def metadata(leaf, limit, source_tag=None):
@@ -427,6 +459,8 @@ def latest(key, edition, *, include_prereleases=False, current=None):
 
 
 def download(release, output, progress):
+    # Report the authenticated target even while waiting for the first bytes.
+    progress(release, 0)
     digest = hashlib.sha256()
     received = 0
     deadline = time.monotonic() + 600
@@ -446,6 +480,6 @@ def download(release, output, progress):
                 raise UpdateError('storage') from exc
             now = time.monotonic()
             if now >= next_report or received == release.size:
-                progress(received, release.size)
+                progress(release, received)
                 next_report = now + 0.2
     require(received == release.size and digest.hexdigest() == release.digest, 'corrupt')

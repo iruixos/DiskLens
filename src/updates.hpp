@@ -57,6 +57,7 @@ private:
     QByteArray buffer_;
     QJsonObject preferences, selection;
     QString candidate, digest, detail, pendingResult, listWarning;
+    int downloaded=0, downloadTotal=0;
     State state=State::Idle;
     bool connected=false, supported=false, first=false, saving=false, saveError=false;
     bool pending=false, busy=false;

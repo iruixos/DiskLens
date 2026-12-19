@@ -7,10 +7,12 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QFile>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLocale>
 #include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
@@ -27,12 +29,15 @@
 #endif
 
 namespace lens {
+namespace {
+constexpr int compactPixels=12;
+}
+
 VersionButton::VersionButton(QWidget *owner):QAbstractButton(owner),pulse(this) {
-    setText("DiskLens "+QString(version));
     setObjectName("disklensVersion");
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::StrongFocus);
-    setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed);
+    setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);
     pulse.setObjectName("updatePulse");
     pulse.setDuration(2400);
     pulse.setLoopCount(-1);
@@ -44,12 +49,25 @@ VersionButton::VersionButton(QWidget *owner):QAbstractButton(owner),pulse(this) 
     connect(QApplication::styleHints()->accessibility(),&QAccessibilityHints::motionPreferenceChanged,
             this,&VersionButton::refreshMotion);
 #endif
-    setReady(false);
+    setStatus(false);
+}
+
+QSize VersionButton::minimumSizeHint() const {
+    // Short installed versions still need room for the compact percentage line.
+    auto compact=font();
+    compact.setPixelSize(compactPixels);
+    const int normal=fontMetrics().horizontalAdvance("DiskLens "+QString(version))+17;
+    const int narrow=QFontMetrics(compact).horizontalAdvance("downloading… (100%)")+4;
+    return {qMax(normal,narrow),qMax(34,fontMetrics().height()+8)};
 }
 
 QSize VersionButton::sizeHint() const {
-    // Reserve room for the status dot even before the first check.
-    return {fontMetrics().horizontalAdvance(text())+17,qMax(34,fontMetrics().height()+8)};
+    const auto base=minimumSizeHint();
+    if (target.isEmpty()) return base;
+    // Leave the compact dashboard's space for scan controls. Reserve all three
+    // digits so the status text beside us doesn't move as the download advances.
+    const int wide=fontMetrics().horizontalAdvance(target+" downloading… (100%)")+8;
+    return window()->width()-840>=wide-base.width()?QSize(wide,base.height()):base;
 }
 
 bool VersionButton::event(QEvent *event) {
@@ -73,11 +91,20 @@ void VersionButton::keyPressEvent(QKeyEvent *event) {
     } else QAbstractButton::keyPressEvent(event);
 }
 
-void VersionButton::setReady(bool value) {
+void VersionButton::setStatus(bool value,const QString &build,int progress) {
     ready=value;
-    const auto action=ready?"Update ready · View and restart":"Check for updates and change update settings";
-    setAccessibleName(text()+" · "+action);
-    setToolTip(action);
+    target=build.isEmpty()?QString():"DiskLens "+build;
+    if (target.isEmpty()) {
+        setText("DiskLens "+QString(version));
+        setToolTip(ready?"Update ready · View and restart":"Check for updates and change update settings");
+        setAccessibleName(text()+" · "+toolTip());
+    } else {
+        percent=qBound(0,progress,100);
+        transfer=percent==100?"verifying… (100%)":QString("downloading… (%1%)").arg(percent);
+        setText(target+" "+transfer);
+        setAccessibleName(text()+" · View update progress");
+        setToolTip(accessibleName());
+    }
     refreshMotion();
 }
 
@@ -105,10 +132,29 @@ void VersionButton::paintEvent(QPaintEvent *) {
         p.drawEllipse(QPointF(width()-7,height()/2.),r,r);
     }
     auto f=font();
-    f.setUnderline(active || ready);
-    p.setFont(f);
-    p.setPen(ready?theme::mix(colors.link,colors.ink,amount):active?colors.link:colors.muted);
-    p.drawText(rect().adjusted(2,0,-11,0),Qt::AlignVCenter|Qt::AlignLeft,text());
+    constexpr auto align=Qt::AlignVCenter|Qt::AlignLeft;
+    if (!target.isEmpty()) {
+        const auto area=rect().adjusted(2,0,-2,-3);
+        p.setPen(active?colors.ink:colors.link);
+        if (width()<fontMetrics().horizontalAdvance(target+" downloading… (100%)")+4) {
+            f.setPixelSize(compactPixels);
+            p.setFont(f);
+            const auto row=area.adjusted(0,0,0,-area.height()/2);
+            p.drawText(row,align,p.fontMetrics().elidedText(target,Qt::ElideMiddle,row.width()));
+            p.drawText(row.translated(0,area.height()/2),align,transfer);
+        } else {
+            p.drawText(area,align,text());
+        }
+        const QRectF track(area.x(),height()-3,area.width(),2);
+        p.fillRect(track,colors.border);
+        p.fillRect(QRectF(track.x(),track.y(),track.width()*percent/100.,track.height()),
+                   theme::brand(track.topLeft(),track.topRight()));
+    } else {
+        f.setUnderline(active || ready);
+        p.setFont(f);
+        p.setPen(ready?theme::mix(colors.link,colors.ink,amount):active?colors.link:colors.muted);
+        p.drawText(rect().adjusted(2,0,-11,0),align,text());
+    }
     if (hasFocus()) {
         p.setPen(QPen(colors.warning,1,Qt::DotLine));
         p.setBrush(Qt::NoBrush);
@@ -156,6 +202,8 @@ class OfflineNotes final : public QTextBrowser {
 
 // Only headings have this role. Qt::UserRole stays reserved for a verified offer.
 constexpr int sectionRole=Qt::UserRole+1;
+constexpr int versionRole=Qt::UserRole+2;
+constexpr int dateRole=Qt::UserRole+3;
 class VersionDelegate final : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
@@ -166,7 +214,19 @@ public:
     void paint(QPainter *p,const QStyleOptionViewItem &option,const QModelIndex &index) const override {
         const auto section=index.data(sectionRole);
         if (!section.isValid()) {
-            QStyledItemDelegate::paint(p,option,index);
+            QStyleOptionViewItem row(option);
+            initStyleOption(&row,index);
+            const auto date=index.data(dateRole).toString();
+            const auto area=row.rect.adjusted(10,0,-10,0);
+            const int space=area.width()-row.decorationSize.width()-row.fontMetrics.horizontalAdvance(date)-24;
+            row.text=row.fontMetrics.elidedText(index.data(versionRole).toString(),Qt::ElideMiddle,qMax(0,space));
+            const auto style=row.widget?row.widget->style():QApplication::style();
+            style->drawControl(QStyle::CE_ItemViewItem,&row,p,row.widget);
+            p->save();
+            p->setFont(row.font);
+            p->setPen(row.state & QStyle::State_Selected?colors.ink:colors.secondary);
+            p->drawText(area,Qt::AlignRight|Qt::AlignVCenter,date);
+            p->restore();
             return;
         }
         const QColor tint=section.toBool()?colors.warning:colors.good;
@@ -300,10 +360,19 @@ void UpdateDialog::setVersions(const QList<VersionChoice> &choices) {
             versionModel->appendRow(item);
         }
         const auto mark=preview?icon(Symbol::Layers,&Palette::warning):icon(Symbol::Shield,&Palette::good);
-        for (const auto &[name,offer]:group) {
+        for (const auto &[name,offer,publishedAt]:group) {
             const auto channel=preview?"Pre-release":offer["latest"].toBool()?"Latest stable":"Stable";
-            versions->addItem(mark,name+"  ·  "+channel,offer);
-            if (selected<0 || offer==previous) selected=versions->count()-1;
+            const auto caption=name+"  ·  "+channel;
+            const auto local=QDateTime::fromString(publishedAt,Qt::ISODate).toLocalTime();
+            const auto date=local.isValid()?QLocale::c().toString(local.date(),"d MMM yyyy"):QString("Date unavailable");
+            const auto when=local.isValid()?"Published "+date+" at "+local.toString("HH:mm")+" (local time)":date;
+            const int row=versions->count();
+            versions->addItem(mark,caption+"  ·  "+date,offer);
+            versions->setItemData(row,caption,versionRole);
+            versions->setItemData(row,date,dateRole);
+            versions->setItemData(row,caption+"  ·  "+when,Qt::ToolTipRole);
+            versions->setItemData(row,caption+"  ·  "+when,Qt::AccessibleTextRole);
+            if (selected<0 || offer==previous) selected=row;
         }
     }
     versions->setCurrentIndex(selected);

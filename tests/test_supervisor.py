@@ -20,6 +20,9 @@ sys.path.pop(0)
 
 class SessionTests(unittest.TestCase):
     def setUp(self):
+        dates = patch('supervisor.publication_dates', return_value={})
+        self.dates = dates.start()
+        self.addCleanup(dates.stop)
         self.item = Release('1.2.4', 1, 60, 'a'*64, 'DiskLens-1.2.4-x86_64-v3.AppImage')
         self.install = Mock(release=self.item, selected=None, current=order('1.2.3', 2),
                             info={'channel': 'stable'}, choices={})
@@ -82,6 +85,40 @@ class SessionTests(unittest.TestCase):
         self.assertEqual([m['type'] for m in messages], ['hello', 'saved', 'checking', 'ready', 'quit'])
         self.assertEqual(messages[-1]['id'], self.item.digest)
         self.assertIsNotNone(session.confirmed)
+
+    def test_progress_identifies_confirmed_target_even_before_first_byte(self):
+        def check(report, **kwargs):
+            for count in (0, 18, 60):
+                report(self.item, count)
+            return self.item
+        self.install.check.side_effect = check
+        for auto in (False, True):
+            _, messages = self.session(self.started, dict(type='preferences', preferences=self.auto),
+                                       dict(self.check, automatic=auto))
+            progress = [m for m in messages if m['type'] == 'progress']
+            self.assertEqual(progress, [dict(type='progress', version=self.item.version,
+                             revision=1, id=self.item.digest, received=n, total=self.item.size) for n in (0, 18, 60)])
+            self.assertEqual(messages[-1]['type'], 'ready')
+        self.dates.assert_not_called()
+
+    def test_dates_are_display_only_cached_and_optional(self):
+        latest = replace(self.item, label='release-1.2.4')
+        older = replace(self.item, version='1.2.2', digest='b'*64, source_tag='published-older', label='other')
+        selected = Choice(older, False)
+        self.install.release, self.install.selected = older, selected
+        self.install.list_versions.return_value = VersionList([Choice(latest, False), selected], '')
+        stamp, corrected = '2026-12-17T10:11:12Z', '2026-12-18T11:12:13Z'
+        self.dates.side_effect = [UpdateError('limited'), {latest.label: stamp, older.source_tag: corrected},
+                                  UpdateError('offline')]
+        browse = dict(type='versions', refresh=False)
+        refresh = dict(browse, refresh=True)
+        _, replies = self.session(self.started, browse, browse, refresh, refresh, dict(type='select', id=older.digest))
+        self.assertEqual(self.dates.call_count, 3)
+        self.assertEqual([[r['published_at'] for r in m['items']] for m in replies if m['type']=='versions'],
+                         [['', ''], ['', ''], [stamp, corrected], [stamp, corrected]])
+        self.assertEqual(replies[-1]['type'], 'ready')
+        self.assertNotIn('published_at', replies[-1])
+        self.assertEqual(replies[-1]['id'], older.digest)
 
     def test_launch_arguments_and_environment(self):
         image = Path('/home/user/Apps/My DiskLens.AppImage')
@@ -192,6 +229,7 @@ class SessionTests(unittest.TestCase):
         session, messages = self.session(self.started, dict(type='versions', refresh=False))
         self.assertEqual(messages[-1], dict(type='preferences_changed', preferences=self.auto))
         self.assertFalse(self.install.choices)
+        self.dates.assert_not_called()
         self.assertIsNone(session.confirmed)
 
     def test_failed_launch_and_slow_launch_are_distinct(self):
@@ -325,7 +363,7 @@ class SessionTests(unittest.TestCase):
     def test_transfer_stops_on_changed_consent(self):
         def download(report, **kwargs):
             supervisor.save_choices(supervisor.DEFAULTS)
-            report(1, 60)
+            report(self.item, 1)
             self.fail("Transfer continued after automatic checks were disabled")
         self.install.check.side_effect = download
         session, messages = self.session(self.started, dict(type='preferences', preferences=self.auto),

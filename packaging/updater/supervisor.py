@@ -24,7 +24,7 @@ EXIT_UPDATE = 42
 # Run under Python -I so imports cannot come from the working directory.
 sys.path.insert(0, str(HERE))
 from installation import Installation, clean_env, command, digest, regular
-from releases import UpdateError, require, unique
+from releases import PICKER_CACHE_SECONDS, UpdateError, publication_dates, require, unique
 
 DEFAULTS = dict(automatic=False, interval=6, include_prereleases=False)
 
@@ -260,14 +260,29 @@ class Session:
         self.info = info
         self.confirmed = None
         self.choices = DEFAULTS.copy()
+        self.dates = {}
+        self.dates_until = 0
 
     def send(self, kind, **data):
         os.write(self.channel[1], (json.dumps(dict(type=kind, **data)) + '\n').encode())
 
-    def progress(self, received, total):
+    def progress(self, item, received):
         if self.preferences_changed():
             raise PreferencesChanged
-        self.send('progress', received=received, total=total)
+        self.send('progress', version=item.version, revision=item.revision, id=item.digest,
+                  received=received, total=item.size)
+
+    def version_rows(self, choices, refresh):
+        # One optional request per list, never during scheduled checks or installation.
+        if choices and (refresh or time.monotonic() >= self.dates_until):
+            try:
+                self.dates = publication_dates()
+            except (UpdateError, OSError):
+                # Rate limiting or missing dates must not hide a verified version.
+                pass
+            self.dates_until = time.monotonic() + PICKER_CACHE_SECONDS
+        return [dict(self.describe(choice), published_at=self.dates.get(
+                choice.release.source_tag or choice.release.label, '')) for choice in choices]
 
     def invalidate(self, choices):
         item = self.install.release
@@ -339,9 +354,11 @@ class Session:
                             require(type(msg['refresh']) is bool)
                             choices = self.install.list_versions(
                                 include_prereleases=self.choices['include_prereleases'], refresh=msg['refresh'])
+                            if self.preferences_changed():
+                                continue
+                            rows = self.version_rows(choices, msg['refresh'])
                             if not self.preferences_changed():
-                                self.send('versions', warning=choices.warning,
-                                          items=[self.describe(choice) for choice in choices])
+                                self.send('versions', warning=choices.warning, items=rows)
                         elif kind == 'select' and set(msg) == {'type', 'id'}:
                             if self.preferences_changed():
                                 continue
