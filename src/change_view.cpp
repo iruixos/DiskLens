@@ -28,7 +28,7 @@ QColor colour(Comparison::Values v) {
     return v.now==v.before?colors.secondary:v.now>v.before?colors.folder:colors.good;
 }
 
-QString status(Comparison::Row row,Comparison::Values v) {
+const char *status(Comparison::Row row,Comparison::Values v) {
     if (row.before==none) return "New path";
     if (row.now==none) return "Gone";
     if (v.now==v.before) return "Unchanged";
@@ -85,7 +85,68 @@ public:
 }
 
 class ChangeView::Model final: public QAbstractTableModel {
+    RowOrder positions;
+    ColumnOrder current{Movement,false};
+    bool pending=false;
+    static bool text(int column) {return column==Name || column==Location || column==Status;}
+
+    RowOrder sorted(ColumnOrder order,std::stop_token stop) const {
+        // Group indexes already contain the descending absolute changes.
+        // A second ordering is private to the visible tab and filter.
+        if (order==ColumnOrder{Movement,false}) return {};
+        const Id count=group->count(choice.filter);
+        auto source=[&](Id pos){return group->at(choice.filter,pos);};
+        if (order.column==Location)
+            return orderFolders(count,order,stop,[&](Id i){return comparison->parentKey(*report,source(i));},
+                [&](Id i){
+                    auto value=comparison->path(*report,source(i));
+                    value.resize(value.rfind('/')+1);
+                    return value;
+                });
+        return RowOrder::build(count,stop,[&](Id a,Id b) {
+            const auto left=source(a),right=source(b);
+            if (order.column==Name)
+                return order.compare(compareNames(comparison->name(*report,left),comparison->name(*report,right)),0);
+            const auto x=comparison->values(*report,left,choice.metric);
+            const auto y=comparison->values(*report,right,choice.metric);
+            switch (order.column) {
+            case Previous:return order.size(left.before==none?unknownSize:x.before,right.before==none?unknownSize:y.before);
+            case Current:return order.size(left.now==none?unknownSize:x.now,right.now==none?unknownSize:y.now);
+            case Movement:return order.compare(x.magnitude(),y.magnitude());
+            case Change: {
+                // Preserve the full unsigned range of a sparse file's length.
+                const bool loss=x.now<x.before,otherLoss=y.now<y.before;
+                if (loss!=otherLoss) return order.compare(otherLoss,loss);
+                return loss?order.compare(y.magnitude(),x.magnitude()):order.compare(x.magnitude(),y.magnitude());
+            }
+            default:return order.compare(std::string_view(status(left,x)),std::string_view(status(right,y)));
+            }
+        });
+    }
+
+    void reorder(ColumnOrder order) {
+        choice.order=order;
+        pending=rowCount()>=int(SortTask::threshold) && order!=ColumnOrder{Movement,false};
+        if (pending) emit headerDataChanged(Qt::Horizontal,0,Columns-1);
+        sorting.start(pending,[this,order](std::stop_token stop){return sorted(order,stop);},
+            [this,order](std::optional<RowOrder> result){
+                pending=false;
+                if (result) {
+                    emit layoutAboutToBeChanged({},VerticalSortHint);
+                    const auto old=persistentIndexList();
+                    QModelIndexList next;
+                    next.reserve(old.size());
+                    for (auto &idx:old) next.append(index(result->view(positions.source(idx.row())),idx.column()));
+                    positions=std::move(*result);
+                    current=order;
+                    changePersistentIndexList(old,next);
+                    emit layoutChanged({},VerticalSortHint);
+                } else choice.order=current;
+                emit headerDataChanged(Qt::Horizontal,0,Columns-1);
+            });
+    }
 public:
+    SortTask sorting;
     const Report *report=nullptr;
     const Comparison *comparison=nullptr;
     const Comparison::Group *group=nullptr;
@@ -95,12 +156,23 @@ public:
 
     using QAbstractTableModel::QAbstractTableModel;
     void reset(const Report *r,const Comparison *c,const Comparison::Group *g,ChangeSelection restore) {
+        sorting.cancel();
         beginResetModel();
+        current={Movement,false};
+        pending=false;
+        positions={};
         report=r;
         comparison=c;
         group=g;
         choice=restore;
         endResetModel();
+        if (g && restore.order.active() && restore.order!=current) reorder(restore.order);
+    }
+    void sort(int col,Qt::SortOrder order) override {
+        if (group && col>=0 && col<Columns) reorder({col,order==Qt::AscendingOrder});
+    }
+    void click(int col) {
+        if (group) reorder((pending?choice.order:current).click(col,text(col)));
     }
     int rowCount(const QModelIndex &parent={}) const override {
         return parent.isValid() || !group?0:int(group->count(choice.filter));
@@ -108,14 +180,17 @@ public:
     int columnCount(const QModelIndex &parent={}) const override {return parent.isValid()?0:Columns;}
     QVariant headerData(int col,Qt::Orientation orientation,int role) const override {
         if (orientation!=Qt::Horizontal || col<0 || col>=Columns) return {};
-        if (role==Qt::DisplayRole) return columns[col];
         if (role==Qt::TextAlignmentRole) return int(Qt::AlignVCenter |
             (col==Movement?Qt::AlignHCenter:col>=Previous && col<=Change?Qt::AlignRight:Qt::AlignLeft));
-        if (role==Qt::ToolTipRole && col==Movement)
-            return "Largest change in this list sets the scale. Left is smaller, right is larger.";
-        return {};
+        QString help;
+        if (col==Movement) help="Sort by bar length, regardless of direction. Left shows a decrease, right an increase.";
+        if (col==Change) help="Sort by signed bytes, from gains to losses or the reverse.";
+        if (col==Previous || col==Current) help="Missing paths stay below measured sizes in both directions.";
+        const auto order=pending?choice.order:current;
+        if (role==Qt::ForegroundRole && col==order.column) return colors.link;
+        return sortHeading(role,columns[col],col==order.column,order.ascending,pending,help,text(col));
     }
-    Comparison::Row pair(int pos) const {return group->at(choice.filter,pos);}
+    Comparison::Row pair(int pos) const {return group->at(choice.filter,positions.source(pos));}
     QVariant data(const QModelIndex &index,int role) const override {
         if (!index.isValid() || index.row()>=rowCount()) return {};
         const int col=index.column();
@@ -126,7 +201,8 @@ public:
             return int(Qt::AlignRight|Qt::AlignVCenter);
         const auto v=comparison->values(*report,row,choice.metric);
         if (role==Qt::UserRole+1 && col==Movement) {
-            auto max=comparison->values(*report,pair(0),choice.metric).magnitude();
+            const auto largest=group->at(choice.filter,0);
+            const auto max=comparison->values(*report,largest,choice.metric).magnitude();
             return max?(v.now>v.before?1.:-1.)*double(v.magnitude())/double(max):0.;
         }
         if (role==Qt::ForegroundRole) {
@@ -231,7 +307,7 @@ ChangeView::ChangeView() {
 
     table=new QTreeView;
     table->setObjectName("changeTable");
-    table->setAccessibleName("Scan comparison, largest changes first");
+    table->setAccessibleName("Scan comparison");
     table->setRootIsDecorated(false);
     table->setItemsExpandable(false);
     table->setUniformRowHeights(true);
@@ -244,6 +320,20 @@ ChangeView::ChangeView() {
     table->setModel(model);
     table->setItemDelegateForColumn(Movement,new Trend(table));
     table->header()->setStretchLastSection(false);
+    table->header()->setSectionsClickable(true);
+    table->header()->setSortIndicatorShown(false);
+    connect(table->header(),&QHeaderView::sectionClicked,model,&Model::click);
+    connect(model,&QAbstractItemModel::layoutChanged,this,[this]{
+        // A user-selected path follows its new position. The initial
+        // automatic highlight should instead show the new first row.
+        if (followSelection && table->currentIndex().isValid()) table->scrollTo(table->currentIndex());
+        else {
+            table->setCurrentIndex(model->index(0,0));
+            table->scrollToTop();
+            followSelection=false;
+        }
+        details();
+    });
     table->header()->setSectionsMovable(false);
     table->header()->setSectionResizeMode(QHeaderView::Fixed);
     table->header()->setSectionResizeMode(Name,QHeaderView::Stretch);
@@ -265,7 +355,11 @@ ChangeView::ChangeView() {
     layout->addWidget(tip);
     for (auto b:{filter,scope,kind}) connect(b,&QTabBar::currentChanged,this,[this]{populate();});
     connect(metric,&QComboBox::currentIndexChanged,this,[this]{populate();});
-    connect(table->selectionModel(),&QItemSelectionModel::currentChanged,this,[this]{details();});
+    connect(table,&QTreeView::pressed,this,[this]{followSelection=true;});
+    connect(table->selectionModel(),&QItemSelectionModel::currentChanged,this,[this]{
+        followSelection=true;
+        details();
+    });
     connect(reveal,&QPushButton::clicked,this,[this]{
         const auto index=table->currentIndex();
         if (!index.isValid()) return;
@@ -275,10 +369,14 @@ ChangeView::ChangeView() {
     connect(table,&QTreeView::activated,this,[this]{reveal->click();});
 }
 
+ChangeView::~ChangeView() {
+    model->sorting.cancel();
+}
+
 ChangeSelection ChangeView::selection() const {
     return {comparison && comparison->state==Comparison::Ready,scope->currentIndex()==1,kind->currentIndex()==1,
             metric->currentIndex()?SizeMetric::Apparent:SizeMetric::Allocated,
-            Comparison::Filter(filter->currentIndex()),kind->currentIndex()==2};
+            Comparison::Filter(filter->currentIndex()),kind->currentIndex()==2,model->choice.order};
 }
 
 const Comparison::Group &ChangeView::selectedGroup() {
@@ -292,11 +390,7 @@ const Comparison::Group &ChangeView::selectedGroup() {
 void ChangeView::setFormat(SizeFormat sizes) {
     if (model->format==sizes) return;
     model->format=sizes;
-    if (comparison && comparison->state==Comparison::Ready) {
-        const int previous=table->currentIndex().row();
-        populate();
-        if (previous>=0) table->setCurrentIndex(model->index(previous,0));
-    }
+    if (comparison && comparison->state==Comparison::Ready) populate(true);
 }
 
 void ChangeView::setReport(const Report *r,const Comparison *c,ChangeSelection restore,DriveFilter drives) {
@@ -373,12 +467,15 @@ void ChangeView::setReport(const Report *r,const Comparison *c,ChangeSelection r
     kind->setCurrentIndex(restore.summary?2:restore.files?1:0);
     metric->setCurrentIndex(c->apparent && restore.metric==SizeMetric::Apparent?1:0);
     filter->setCurrentIndex(int(restore.filter));
+    model->choice.order=restore.order;
     pages->setCurrentIndex(1);
     populate();
 }
 
-void ChangeView::populate() {
+void ChangeView::populate(bool keepRows) {
     if (!comparison || comparison->state!=Comparison::Ready) return;
+    // selectedGroup may replace the filtered rows the old worker is reading.
+    if (!keepRows) model->sorting.cancel();
     const auto choice=selection();
     filter->setVisible(!choice.summary);
     net->setVisible(!choice.summary);
@@ -386,7 +483,8 @@ void ChangeView::populate() {
     // The summary needs only per-mount totals and the first five visible
     // growing folders. Skip materializing a filtered comparison table.
     const auto group=choice.summary?nullptr:&selectedGroup();
-    model->reset(report,comparison,group,choice);
+    if (keepRows) table->viewport()->update();
+    else model->reset(report,comparison,group,choice);
     const auto totals=comparison->totals(choice.history,choice.metric,driveScope);
     if (totals) {
         net->setText(QString("%1 total   ").arg(choice.history?"Snapshot":"Live")+delta(*totals,model->format));
@@ -430,10 +528,11 @@ void ChangeView::populate() {
     empty->setVisible(!hasRows);
     reveal->setVisible(hasRows);
     path->setVisible(hasRows);
-    if (hasRows) {
+    if (hasRows && !keepRows) {
         table->setCurrentIndex(model->index(0,0));
         table->scrollToTop();
-    } else {
+        followSelection=false;
+    } else if (!hasRows) {
         const QString what=choice.files?"files":"folders";
         const QString scopeName=choice.history?"snapshot":"live";
         const QString text=choice.filter==Comparison::Changes?"No changes found in comparable %1 %2.":
@@ -465,14 +564,14 @@ void ChangeView::fit() {
     }
     if (filter->sizeHint().width()+net->sizeHint().width()+24>width())
         for (int i=0;i<filter->count();++i) filter->setTabText(i,directions[i]);
+    // Keep Folder reachable at minimum width alongside the signed values.
     const bool narrow=width()<970;
-    table->setColumnHidden(Location,narrow);
-    if (!narrow) table->setColumnWidth(Location,width()/5);
-    table->setColumnWidth(Previous,narrow?108:120);
-    table->setColumnWidth(Current,narrow?108:120);
-    table->setColumnWidth(Movement,std::clamp(width()/8,86,160));
-    table->setColumnWidth(Change,narrow?118:130);
-    table->setColumnWidth(Status,112);
+    table->setColumnWidth(Location,narrow?width()/7:width()/5);
+    table->setColumnWidth(Previous,narrow?99:120);
+    table->setColumnWidth(Current,narrow?99:120);
+    table->setColumnWidth(Movement,narrow?78:std::min(width()/8,160));
+    table->setColumnWidth(Change,narrow?108:130);
+    table->setColumnWidth(Status,narrow?102:112);
     details();
 }
 

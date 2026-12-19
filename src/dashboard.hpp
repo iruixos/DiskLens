@@ -1,10 +1,10 @@
 #pragma once
 #include "widgets.hpp"
 
-class QTreeWidget;
 class QPushButton;
 
 namespace lens {
+class ColumnTable;
 // Capacity belongs to a filesystem. A pool spanning several devices has
 // one card of its own, so its space is never attributed to each member.
 struct DriveGroup {
@@ -22,7 +22,7 @@ class DriveDashboard final : public QWidget {
     std::vector<DriveGroup> groups;
     Card *cards[2];
     QPushButton *back,*more;
-    QTreeWidget *details;
+    ColumnTable *details;
     int first=0, expanded=-1;
     void refresh(bool updateTable=true);
     void describe();

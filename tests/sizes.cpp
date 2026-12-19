@@ -246,10 +246,12 @@ void checkWidth(QTreeView *view) {
     QApplication::processEvents();
     assert(view->horizontalScrollBar()->maximum()==0);
     auto header=view->header();
-    for (int i=header->count()-2;i<header->count();++i) {
+    for (int i=0;i<header->count();++i) {
+        if (header->isSectionHidden(i)) continue;
         assert(header->sectionViewportPosition(i)+header->sectionSize(i)<=view->viewport()->width());
-        assert(header->sectionSize(i)>=header->fontMetrics().horizontalAdvance(
-            view->model()->headerData(i,Qt::Horizontal).toString())+14);
+        auto title=view->model()->headerData(i,Qt::Horizontal).toString();
+        if (!title.endsWith(" ↓") && !title.endsWith(" ↑")) title+=" ↑";
+        assert(header->sectionSize(i)>=header->fontMetrics().horizontalAdvance(title)+14);
     }
 }
 }
@@ -302,6 +304,15 @@ void testSizes(const Inventory &drives,void (*preview)(QWidget &)) {
     clickColumn(tree,TreeModel::Apparent);
     assert(hierarchy->sortMetric()==apparent && !hierarchy->isAscending());
     assert(tree->currentIndex()==disk && disk.parent().row()==0 && tree->isExpanded(disk.parent()));
+    for (int column:{TreeModel::Name,TreeModel::Drive,TreeModel::Type,TreeModel::Share}) {
+        for (int pass=0;pass<2;++pass) {
+            clickColumn(tree,column);
+            assert(hierarchy->sortColumn()==column && hierarchy->isAscending()==((column!=TreeModel::Share)!=bool(pass)));
+            assert(tree->currentIndex()==disk && tree->isExpanded(disk.parent()));
+            assert(hierarchy->sortMetric()==apparent);
+        }
+    }
+    clickColumn(tree,TreeModel::Apparent);
     assert(QModelIndex(disk).siblingAtColumn(TreeModel::Share).data()=="94.1%");
     assert(QModelIndex(disk).siblingAtColumn(TreeModel::Size).data()=="0 B");
     assert(QModelIndex(disk).siblingAtColumn(TreeModel::Apparent).data()=="64.0 GiB");
@@ -328,6 +339,14 @@ void testSizes(const Inventory &drives,void (*preview)(QWidget &)) {
     items->setCurrentIndex(listing->index(0,0,first));
     const QPersistentModelIndex selected=items->currentIndex();
     assert(selected.data()=="Studio.qcow2");
+    for (int column:{ItemModel::Name,ItemModel::Drive,ItemModel::Location,ItemModel::Type}) {
+        for (int pass=0;pass<2;++pass) {
+            clickColumn(items,column);
+            assert(listing->sortColumn()==column && listing->isAscending()==!pass);
+            assert(items->isExpanded(selected.parent()) && items->currentIndex()==selected);
+        }
+    }
+    clickColumn(items,ItemModel::Apparent);
     clickColumn(items,ItemModel::Size);
     assert(items->isExpanded(selected.parent()) && items->currentIndex()==selected && selected.parent().row()!=0);
     clickColumn(items,ItemModel::Apparent);

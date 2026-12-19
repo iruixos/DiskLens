@@ -4,16 +4,16 @@
 class QLabel;
 class QPushButton;
 class QTabBar;
-class QTreeWidget;
 
 namespace lens {
+class ColumnTable;
 QString typeName(FileType type);
 
 class TypeView final : public QWidget {
     class Ring;
     Ring *ring;
     QWidget *byType;
-    QTreeWidget *table,*ages;
+    ColumnTable *table,*ages;
     QTabBar *scope,*breakdown;
     QLabel *total,*details,*examples,*note;
     QPushButton *showButton;

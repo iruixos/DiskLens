@@ -61,6 +61,10 @@ public:
     Group select(const Report &,const Group &,const DriveScope &) const;
     bool includes(const Report &,Row,const DriveScope &) const;
     const char *name(const Report &,Row) const;
+    uint64_t parentKey(const Report &r,Row row) const {
+        // IDs from the preceding scan and this scan are independent.
+        return row.now!=none?r.items[row.now].parent:(uint64_t{1}<<32)|old[row.before].parent;
+    }
     std::string path(const Report &,Row) const;
     uint64_t memory() const;
 private:

@@ -317,6 +317,7 @@ void testChanges(const Inventory &drives,void (*preview)(QWidget &)) {
         for (auto b:{tabs,scope,kind,filter}) for (int i=0;i<b->count();++i)
             assert(b->rect().contains(b->tabRect(i)));
         assert(!table->horizontalScrollBar()->maximum());
+        assert(!table->isColumnHidden(1));
         assert(table->columnWidth(0)>110);
         assert(label("changeHint")->fontMetrics().horizontalAdvance(label("changeHint")->text())<=label("changeHint")->width());
     }

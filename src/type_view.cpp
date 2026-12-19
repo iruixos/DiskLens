@@ -1,4 +1,5 @@
 #include "type_view.hpp"
+#include "column_table.hpp"
 #include "theme.hpp"
 #include <QDateTime>
 #include <QHeaderView>
@@ -106,13 +107,13 @@ public:
     }
 };
 
-class AgeChart final : public QTreeWidget {
+class AgeChart final : public ColumnTable {
     void resizeEvent(QResizeEvent *event) override {
         QTreeWidget::resizeEvent(event);
         doItemsLayout();
     }
 public:
-    AgeChart() {
+    AgeChart():ColumnTable(0) {
         setObjectName("ageChart");
         setAccessibleName("File age by last modification time");
         setAccessibleDescription("Click a range or press Enter to open its files in All items.");
@@ -180,10 +181,15 @@ class TypeView::Ring final : public QWidget {
     void mousePressEvent(QMouseEvent *e) override {
         const auto row=hit(e->position());
         if (row<0 || e->button()!=Qt::LeftButton) return;
-        auto item=view.table->topLevelItem(row);
-        view.table->setCurrentItem(item);
-        view.table->scrollToItem(item);
-        view.table->setFocus(Qt::MouseFocusReason);
+        // The ring stays in size order even when the table is alphabetical.
+        for (int i=0;i<view.table->topLevelItemCount();++i) {
+            auto item=view.table->topLevelItem(i);
+            if (item->data(0,Qt::UserRole).toUInt()!=unsigned(view.order[row])) continue;
+            view.table->setCurrentItem(item);
+            view.table->scrollToItem(item);
+            view.table->setFocus(Qt::MouseFocusReason);
+            break;
+        }
     }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
@@ -290,7 +296,7 @@ TypeView::TypeView() {
     body->setSpacing(12);
     ring=new Ring(this);
     body->addWidget(ring,35);
-    table=new QTreeWidget;
+    table=new ColumnTable(1);
     table->setObjectName("typeTable");
     table->setAccessibleName("File types ranked by size");
     table->setAccessibleDescription("Use the arrow keys to select a category. Press Enter to show its files in All items.");
@@ -349,9 +355,8 @@ TypeView::TypeView() {
     connect(ages,&QTreeWidget::itemActivated,this,openAge);
     connect(scope,&QTabBar::currentChanged,this,[this]{populate();});
     connect(table,&QTreeWidget::currentItemChanged,this,[this](QTreeWidgetItem *item) {
-        const auto row=table->indexOfTopLevelItem(item);
-        if (row<0) return;
-        selected[scope->currentIndex()]=order[row];
+        if (!item) return;
+        selected[scope->currentIndex()]=FileType(item->data(0,Qt::UserRole).toUInt());
         ring->reset();
         updateDetails();
     });
@@ -407,8 +412,9 @@ void TypeView::changeEvent(QEvent *event) {
     if (event->type()!=QEvent::StyleChange || !report) return;
     for (int row=0;row<table->topLevelItemCount();++row) {
         auto item=table->topLevelItem(row);
-        item->setIcon(0,swatch(colour(order[row])));
-        item->setData(3,Qt::UserRole+1,colour(order[row]));
+        const auto type=FileType(item->data(0,Qt::UserRole).toUInt());
+        item->setIcon(0,swatch(colour(type)));
+        item->setData(3,Qt::UserRole+1,colour(type));
     }
     for (int row=0;row<ages->topLevelItemCount();++row) {
         auto item=ages->topLevelItem(row);
@@ -458,7 +464,11 @@ void TypeView::populate() {
     ring->setAccessibleName(QString(history?"Snapshot":"Live")+" file sizes, "+total->text());
     for (auto type:order) {
         const auto &t=types[unsigned(type)];
-        auto item=new QTreeWidgetItem(table,{typeName(type),number(t.files),amount(t.bytes,format),share(t.bytes,sum.bytes)});
+        auto item=new ColumnItem(table,{typeName(type),number(t.files),amount(t.bytes,format),share(t.bytes,sum.bytes)});
+        item->setData(0,Qt::UserRole,unsigned(type));
+        item->measurement(1,t.files);
+        item->measurement(2,t.bytes);
+        item->measurement(3,t.bytes);
         item->setIcon(0,swatch(colour(type)));
         for (int i=1;i<4;++i) item->setTextAlignment(i,Qt::AlignRight|Qt::AlignVCenter);
         item->setData(3,Qt::UserRole,sum.bytes?double(t.bytes)/sum.bytes:0.);
@@ -468,9 +478,10 @@ void TypeView::populate() {
         item->setData(2,Qt::AccessibleTextRole,number(t.bytes)+" bytes");
         if (type==wanted) table->setCurrentItem(item);
     }
+    table->applyOrder();
     if (!table->currentItem() && !order.empty()) table->setCurrentItem(table->topLevelItem(0));
     if (auto current=table->currentItem()) {
-        selected[history]=order[table->indexOfTopLevelItem(current)];
+        selected[history]=FileType(current->data(0,Qt::UserRole).toUInt());
         table->scrollToItem(current);
     } else selected[history]=FileType::Count;
     QStringList notes;
@@ -500,8 +511,13 @@ void TypeView::populateAges(bool history) {
         const auto &t=bands[i];
         if (i>=unsigned(AgeBand::Future) && !t.files) continue;
         const bool known=all.bytes!=unknownSize && all.bytes && t.files>t.missing;
-        auto item=new QTreeWidgetItem(ages,{ageName(AgeBand(i)),number(t.files),measured(t,format),
+        auto item=new ColumnItem(ages,{ageName(AgeBand(i)),number(t.files),measured(t,format),
                                            known?share(t.bytes,all.bytes):QString("—")});
+        item->measurement(0,i==unsigned(AgeBand::Unknown)?unknownSize:
+                            i==unsigned(AgeBand::Future)?ageCount:ageCount-1-i);
+        item->measurement(1,t.files);
+        item->measurement(2,t.files && t.files==t.missing?unknownSize:t.bytes);
+        item->measurement(3,known?t.bytes:unknownSize);
         item->setIcon(0,swatch(ageColour(i)));
         item->setData(0,Qt::UserRole,i);
         item->setData(3,Qt::UserRole,known?double(t.bytes)/all.bytes:0.);
@@ -514,6 +530,7 @@ void TypeView::populateAges(bool history) {
         item->setDisabled(!t.files);
         if (t.files && (!choice || selectedAge[history]==AgeBand(i))) choice=item;
     }
+    ages->applyOrder();
     if (choice) {
         selectedAge[history]=AgeBand(choice->data(0,Qt::UserRole).toUInt());
         ages->setCurrentItem(choice);

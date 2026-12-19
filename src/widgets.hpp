@@ -2,6 +2,7 @@
 #include "drive_scope.hpp"
 #include "filters.hpp"
 #include "preference.hpp"
+#include "sorting.hpp"
 #include "theme.hpp"
 #include <QAbstractButton>
 #include <QAbstractItemModel>
@@ -11,6 +12,7 @@
 #include <QWidget>
 #include <functional>
 #include <optional>
+#include <unordered_map>
 
 class QLabel;
 class QItemSelection;
@@ -65,33 +67,52 @@ public:
     void paintEvent(QPaintEvent *) override;
 };
 
-// Both views use the same two size columns and retain selections by entry ID.
+// The size indexes belong to the shared report. Other orders are private
+// to the view and only rearrange siblings within each visible parent.
 class SizeModel : public QAbstractItemModel {
     const int allocatedColumn;
+    const bool tree;
+    ColumnOrder current,requested;
+    bool pending=false;
+    using Groups=std::unordered_map<Id,RowOrder>;
+    mutable Groups ordered;
+    RowOrder orderGroup(Id parent,ColumnOrder order,std::stop_token stop) const;
+    void install(ColumnOrder order,Groups groups);
+    virtual RowOrder orderMounts(ColumnOrder) const {return {};}
+    virtual bool flat() const {return false;}
+    virtual std::span<const Id> rows(Id parent) const;
 protected:
+    SortTask sorting;
     const Report *report=nullptr;
     SizeMetric metric=SizeMetric::Allocated;
     bool ascending=false;
-    SizeModel(QObject *parent,int column):QAbstractItemModel(parent),allocatedColumn(column){}
+    SizeModel(QObject *parent,int column,bool tree=false):QAbstractItemModel(parent),allocatedColumn(column),tree(tree){}
     void setSizeOrder(const Report *r,SizeMetric by,bool reverse);
     QVariant sizeHeader(int column,int role) const;
+    QVariant heading(int column,int role,const QString &title,const QString &help={}) const;
+    Id mapRow(Id parent,std::span<const Id> siblings,Id pos,bool inverse=false) const;
+    Id mapMount(Id pos,bool inverse=false) const;
 public:
     virtual QModelIndex forNode(Id id,int column=0) const=0;
-    bool isAscending() const {return ascending;}
+    bool isAscending() const {return pending?requested.ascending:ascending;}
+    bool isSorting() const {return pending;}
     SizeMetric sortMetric() const {return metric;}
     int sizeColumn(SizeMetric by) const {return allocatedColumn+(by==SizeMetric::Apparent);}
-    int sortColumn() const {return sizeColumn(metric);}
+    int sortColumn() const {return pending?requested.column:current.column;}
+    int chosenColumn() const {return requested.column;}
     void sort(int column,Qt::SortOrder order) override;
     void sortBy(int column);
 };
 
 class TreeModel : public SizeModel {
     DriveFilter driveScope;
+    RowOrder orderMounts(ColumnOrder order) const override;
 public:
     SizeFormat format;
     enum Column { Name, Drive, Type, Share, Size, Apparent, Columns };
-    explicit TreeModel(QObject *owner):SizeModel(owner,Size){}
-    void setReport(const Report *report,SizeMetric by=SizeMetric::Allocated,bool reverse=false,DriveFilter scope={});
+    explicit TreeModel(QObject *owner):SizeModel(owner,Size,true){}
+    ~TreeModel() override {sorting.cancel();}
+    void setReport(const Report *report,SizeMetric by=SizeMetric::Allocated,bool reverse=false,DriveFilter scope={},int column=-1);
     QModelIndex index(int row,int column,const QModelIndex &parent={}) const override;
     QModelIndex parent(const QModelIndex &child) const override;
     QModelIndex forNode(Id node,int column=0) const override;
@@ -142,15 +163,17 @@ struct ItemRows {
 
 class ItemModel : public SizeModel {
     ItemRows result;
-    std::span<const Id> rows(Id directory) const;
+    std::span<const Id> rows(Id directory) const override;
+    bool flat() const override {return result.flat;}
     Id visibleParent(Id id) const;
 public:
     SizeFormat format;
     explicit ItemModel(QObject *parent):SizeModel(parent,Size){}
+    ~ItemModel() override {sorting.cancel();}
     enum Column { Name, Drive, Location, Type, Size, Apparent, Columns };
     enum Kind { All, Files, Directories };
     void setReport(const Report *r);
-    ItemRows setReport(const Report *r,ItemRows rows,bool reverse,SizeMetric by=SizeMetric::Allocated);
+    ItemRows setReport(const Report *r,ItemRows rows,bool reverse,SizeMetric by=SizeMetric::Allocated,int column=-1);
     static ItemRows collect(const Report &r,const QString &name,ItemFilter filter,int volume,
                             std::stop_token stop={},DriveFilter scope={});
     const ItemTotals &totals() const {return result.totals;}

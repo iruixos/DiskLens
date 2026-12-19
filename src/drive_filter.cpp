@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "column_table.hpp"
 #include "dashboard.hpp"
 #include "navigation.hpp"
 #include <QDialog>
@@ -25,7 +26,7 @@ public:
 
 // A row always addresses original report indices. A single-mount drive
 // needs just one row. Multi-mount drives also have one child per mount.
-class DriveRow final: public QTreeWidgetItem {
+class DriveRow final: public ColumnItem {
 public:
     const std::vector<Id> mounts;
     const QString name;
@@ -65,6 +66,7 @@ public:
                 static_cast<DriveRow*>(child(i))->refresh(r,format,scope);
         } else if (r.perVolume[mounts.front()].alias) size="Already counted";
         setText(2,size);
+        measurement(2,measured?bytes:unknownSize);
         QString info=childCount()?text(0)+"  ·  "+text(1):mountInfo(r.volumes[mounts.front()]);
         info+="\nLive files and folders  ·  "+size;
         if (childCount()) info+="\nOnly checked mounts contribute to this subtotal.";
@@ -99,7 +101,7 @@ void Window::chooseDrives() {
     help->setObjectName("subtle");
     help->setWordWrap(true);
     layout->addWidget(help);
-    auto list=new QTreeWidget;
+    auto list=new ColumnTable(2);
     list->setObjectName("visibleDrives");
     list->setAccessibleName("Drives and mounts shown in results");
     list->setAccessibleDescription("Use the arrow keys to move or expand a drive and Space to toggle a row. Keep at least one mount visible.");
@@ -171,6 +173,7 @@ void Window::chooseDrives() {
         QSignalBlocker block(list);
         for (int i=0;i<list->topLevelItemCount();++i)
             static_cast<DriveRow*>(list->topLevelItem(i))->refresh(*report,choices.sizes,driveScope);
+        list->applyOrder();
         const auto shown=driveScope?driveScope->mounts.size():total;
         count->setText(QString("%1 of %2 mounts visible").arg(shown).arg(total));
         all->setEnabled(bool(driveScope));

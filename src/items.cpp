@@ -6,60 +6,171 @@
 
 namespace lens {
 void SizeModel::setSizeOrder(const Report *r,SizeMetric by,bool reverse) {
+    sorting.cancel();
+    ordered.clear();
+    pending=false;
+    requested={};
     report=r;
     const bool fallback=by==SizeMetric::Apparent && (!r || !r->canCompare());
     metric=fallback?SizeMetric::Allocated:by;
     ascending=!fallback && reverse;
+    current={sizeColumn(metric),ascending};
+}
+
+std::span<const Id> SizeModel::rows(Id directory) const {
+    return report->siblings(directory,metric);
+}
+
+RowOrder SizeModel::orderGroup(Id parent,ColumnOrder order,std::stop_token stop) const {
+    const auto ids=rows(parent);
+    const auto &r=*report;
+    if (ids.size()<2) return {};
+    auto entry=[&](Id pos)->const Entry &{return r.items[ids[pos]];};
+    auto text=[&](auto value) {
+        return RowOrder::build(ids.size(),stop,[&](Id a,Id b) {
+            return order.compare(compareNames(value(a),value(b)),0);
+        });
+    };
+    if (order.column==ItemModel::Name)
+        return text([&](Id pos){return r.name(ids[pos]);});
+    if (order.column==ItemModel::Drive) {
+        if (parent!=none || r.volumes.size()<2) return {};
+        std::vector<std::string> labels;
+        for (const auto &m:r.volumes) labels.push_back(driveMount(m).toStdString());
+        return text([&](Id pos)->const auto &{return labels[entry(pos).volume];});
+    }
+    if (!tree && order.column==ItemModel::Location) {
+        if (parent!=none) return {};
+        return orderFolders(ids.size(),order,stop,[&](Id pos){return entry(pos).parent;},
+                            [&](Id pos){return r.path(entry(pos).parent);});
+    }
+    if (tree && order.column==TreeModel::Share) {
+        // Siblings share one denominator. Compare exact sizes, excluding
+        // snapshot roots and duplicate links whose shares display as dashes.
+        const auto total=parent>=r.items.size()?
+            (metric==SizeMetric::Allocated?r.perVolume[parent-r.items.size()].liveBytes():
+                                           r.perVolume[parent-r.items.size()].apparent):r.items[parent].size(metric);
+        if (!total || total==unknownSize) return {};
+        const auto share=[&](Id pos){return entry(pos).countsInParent()?entry(pos).size(metric):unknownSize;};
+        return RowOrder::build(ids.size(),stop,[&](Id a,Id b){return order.size(share(a),share(b));});
+    }
+    // Only a handful of display labels exist. Generate each once instead
+    // of constructing QStrings for every comparison in a large file list.
+    std::unordered_map<uint16_t,std::string> types;
+    return text([&](Id pos)->const auto &{
+        const auto &e=entry(pos);
+        auto [it,inserted]=types.try_emplace(e.flags);
+        if (inserted) it->second=entryType(e).toStdString();
+        return it->second;
+    });
+}
+
+Id SizeModel::mapRow(Id parent,std::span<const Id> siblings,Id pos,bool inverse) const {
+    if (current.column>=allocatedColumn) return report->sortedRow(siblings,pos,metric,ascending);
+    if (siblings.size()<2) return pos;
+    auto it=ordered.find(parent);
+    if (it==ordered.end()) {
+        // Most directories are never opened. Only small sibling groups
+        // reach this path. Large ones were prepared on the worker.
+        it=ordered.emplace(parent,orderGroup(parent,current,{})).first;
+    }
+    return inverse?it->second.view(pos):it->second.source(pos);
+}
+
+Id SizeModel::mapMount(Id pos,bool inverse) const {
+    const auto it=ordered.find(none);
+    if (it==ordered.end()) return pos;
+    return inverse?it->second.view(pos):it->second.source(pos);
 }
 
 void SizeModel::sortBy(int column) {
-    sort(column,column==sortColumn() && !ascending?Qt::AscendingOrder:Qt::DescendingOrder);
+    const bool text=column<allocatedColumn && !(tree && column==TreeModel::Share);
+    const auto order=(pending?requested:current).click(column,text);
+    sort(column,order.ascending?Qt::AscendingOrder:Qt::DescendingOrder);
 }
 
-void SizeModel::sort(int column,Qt::SortOrder order) {
-    if (!report || column<allocatedColumn || column>allocatedColumn+1) return;
-    const auto by=column==allocatedColumn?SizeMetric::Allocated:SizeMetric::Apparent;
-    if (by==SizeMetric::Apparent && !report->canCompare()) return;
-    if (by==metric && ascending==(order==Qt::AscendingOrder)) return;
+void SizeModel::sort(int column,Qt::SortOrder direction) {
+    if (!report || column<0 || column>allocatedColumn+1) return;
+    if (column==allocatedColumn+1 && !report->canCompare()) return;
+    const ColumnOrder order{column,direction==Qt::AscendingOrder};
+    if (order==requested) return;
+    sorting.cancel();
+    requested=order;
+    if (column>=allocatedColumn) return install(order,{});
+    const bool children=!flat() && column!=ItemModel::Drive && (tree || column!=ItemModel::Location);
+    const bool background=(!tree && rows(none).size()>=SortTask::threshold) ||
+                          (children && report->items.size()>=SortTask::threshold);
+    pending=true;
+    if (background) emit headerDataChanged(Qt::Horizontal,0,allocatedColumn+1);
+    sorting.start(background,[this,order,children](std::stop_token stop){
+        Groups groups;
+        if (!tree) groups.emplace(none,orderGroup(none,order,stop));
+        if (children) {
+            const auto &starts=report->starts;
+            for (Id id=0;id+1<starts.size();++id) {
+                if (!(id&8191)) RowOrder::checkpoint(stop);
+                if (starts[id+1]-starts[id]>=SortTask::threshold)
+                    groups.emplace(id,orderGroup(id,order,stop));
+            }
+        }
+        return groups;
+    },[this,order](std::optional<Groups> groups){
+        if (groups) install(order,std::move(*groups));
+        else {
+            pending=false;
+            requested=current;
+            emit headerDataChanged(Qt::Horizontal,0,allocatedColumn+1);
+        }
+    });
+}
+
+void SizeModel::install(ColumnOrder order,Groups groups) {
+    if (tree) groups.emplace(none,orderMounts(order));
     emit layoutAboutToBeChanged({},VerticalSortHint);
     const auto old=persistentIndexList();
-    metric=by;
-    ascending=order==Qt::AscendingOrder;
+    current=order;
+    pending=false;
+    ordered=std::move(groups);
+    if (order.column>=allocatedColumn)
+        metric=order.column==allocatedColumn?SizeMetric::Allocated:SizeMetric::Apparent;
+    ascending=order.ascending;
     QModelIndexList updated;
     updated.reserve(old.size());
     for (const auto &idx:old) updated.append(forNode(idx.internalId(),idx.column()));
     changePersistentIndexList(old,updated);
     emit layoutChanged({},VerticalSortHint);
-    emit headerDataChanged(Qt::Horizontal,allocatedColumn,allocatedColumn+1);
+    emit headerDataChanged(Qt::Horizontal,0,allocatedColumn+1);
+}
+
+QVariant SizeModel::heading(int column,int role,const QString &title,const QString &help) const {
+    if (role==Qt::ForegroundRole && column==sortColumn()) return colors.link;
+    const bool text=column<allocatedColumn && !(tree && column==TreeModel::Share);
+    return sortHeading(role,title,column==sortColumn(),isAscending(),pending,help,text);
 }
 
 QVariant SizeModel::sizeHeader(int column,int role) const {
-    const bool allocated=column==allocatedColumn,active=column==sortColumn();
+    const bool allocated=column==allocatedColumn;
     const QString title=allocated?"Allocated":"Apparent";
-    if (role==Qt::DisplayRole) return active?title+(ascending?" ↑":" ↓"):title;
     if (role==Qt::TextAlignmentRole) return int(Qt::AlignRight|Qt::AlignVCenter);
-    if (role==Qt::AccessibleTextRole)
-        return active?title+(ascending?", smallest first":", largest first"):title;
-    if (role!=Qt::ToolTipRole) return {};
     QString tip=allocated?"Disk blocks counted for this item. Shared blocks can repeat.":
                           "File length, or the sum of file lengths in a folder.";
-    if (!allocated && report && !report->canCompare())
+    if (role==Qt::ToolTipRole && !allocated && report && !report->canCompare())
         return tip+(report->legacySizes?"\nUpdate the admin helper and rescan to compare sizes.":
                                         "\nNo file lengths are available for this scan.");
-    return tip+(active?"\nClick to reverse the order.":"\nClick to sort largest first.")+
-           (allocated?"  Alt+1":"  Alt+2");
+    return heading(column,role,title,tip+(allocated?"  Alt+1":"  Alt+2"));
 }
 
 void ItemModel::setReport(const Report *r) {
     setReport(r,r?collect(*r,{},All,-1):ItemRows{},false);
 }
 
-ItemRows ItemModel::setReport(const Report *r,ItemRows rows,bool reverse,SizeMetric by) {
+ItemRows ItemModel::setReport(const Report *r,ItemRows rows,bool reverse,SizeMetric by,int column) {
     beginResetModel();
+    setSizeOrder(r,by,column<0 || column>=Size?reverse:false);
     auto previous=std::move(result);
-    setSizeOrder(r,by,reverse);
     result=std::move(rows);
     endResetModel();
+    if (column>=0) sort(column,reverse?Qt::AscendingOrder:Qt::DescendingOrder);
     return previous;
 }
 
@@ -68,7 +179,7 @@ void ItemModel::filter(const QString &name,ItemFilter filter,int volume) {
 }
 
 void ItemModel::apply(ItemRows rows) {
-    setReport(report,std::move(rows),ascending,metric);
+    setReport(report,std::move(rows),isAscending(),metric,chosenColumn());
 }
 
 ItemTotals ItemModel::selectedTotals(const QItemSelection &selection) const {
@@ -78,7 +189,8 @@ ItemTotals ItemModel::selectedTotals(const QItemSelection &selection) const {
     for (const auto &range:selection) {
         if (!range.isValid() || range.left()!=0) continue;
         const auto parent=range.parent();
-        const auto siblings=rows(parent.isValid()?Id(parent.internalId()):none);
+        const Id directory=parent.isValid()?Id(parent.internalId()):none;
+        const auto siblings=rows(directory);
         if (size_t(range.bottom())>=siblings.size()) continue;
         if (range.top()==0 && size_t(range.height())==siblings.size()) {
             if (selection.size()==1) {
@@ -88,7 +200,7 @@ ItemTotals ItemModel::selectedTotals(const QItemSelection &selection) const {
             ids.insert(ids.end(),siblings.begin(),siblings.end());
         } else {
             for (int row=range.top();row<=range.bottom();++row)
-                ids.push_back(siblings[report->sortedRow(siblings,row,metric,ascending)]);
+                ids.push_back(siblings[mapRow(directory,siblings,row)]);
         }
     }
     return ItemTotals::measure(*report,ids);
@@ -141,11 +253,12 @@ QModelIndex ItemModel::forNode(Id id,int column) const {
     if (result.volume>=0 && int(report->items[id].volume)!=result.volume) return {};
     if (result.driveScope && !result.driveScope->contains(*report,id)) return {};
     if (!result.inResult.empty() && !result.inResult[id]) return {};
-    const auto siblings=rows(visibleParent(id));
+    const auto directory=visibleParent(id);
+    const auto siblings=rows(directory);
     const auto it=std::lower_bound(siblings.begin(),siblings.end(),id,
         [this](Id a,Id b){return report->largerFirst(a,b,metric);});
     if (it==siblings.end() || *it!=id) return {};
-    return createIndex(report->sortedRow(siblings,it-siblings.begin(),metric,ascending),column,quintptr(id));
+    return createIndex(mapRow(directory,siblings,it-siblings.begin(),true),column,quintptr(id));
 }
 
 std::span<const Id> ItemModel::rows(Id directory) const {
@@ -174,9 +287,10 @@ int ItemModel::rowCount(const QModelIndex &parent) const {
 
 QModelIndex ItemModel::index(int row,int column,const QModelIndex &parent) const {
     if (!report || row<0 || column<0 || column>=Columns || parent.column()>0) return {};
-    auto siblings=rows(parent.isValid()?Id(parent.internalId()):none);
+    const Id directory=parent.isValid()?Id(parent.internalId()):none;
+    auto siblings=rows(directory);
     if (row>=int(siblings.size())) return {};
-    return createIndex(row,column,quintptr(siblings[report->sortedRow(siblings,row,metric,ascending)]));
+    return createIndex(row,column,quintptr(siblings[mapRow(directory,siblings,row)]));
 }
 
 QModelIndex ItemModel::parent(const QModelIndex &child) const {
@@ -188,8 +302,7 @@ QVariant ItemModel::headerData(int section,Qt::Orientation orientation,int role)
     static const char *labels[]={"Name","Drive / mount","Location","Type"};
     if (orientation!=Qt::Horizontal || section<0 || section>=Columns) return {};
     if (section>=Size) return sizeHeader(section,role);
-    if (role==Qt::DisplayRole) return labels[section];
-    return {};
+    return heading(section,role,labels[section]);
 }
 QVariant ItemModel::data(const QModelIndex &idx,int role) const {
     if (!idx.isValid()) return {};

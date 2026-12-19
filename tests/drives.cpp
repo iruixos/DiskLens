@@ -7,6 +7,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
@@ -54,6 +55,14 @@ void singleDisk() {
     assert(rows->topLevelItemCount()==2 && rows->topLevelItem(0)->text(2)=="/home");
     assert(rows->topLevelItem(0)->text(4)==amount(1500)+" / "+amount(2000));
     assert(rows->topLevelItem(1)->text(4)=="Shared with /home");
+    auto home=rows->topLevelItem(0);
+    rows->header()->sectionClicked(2);
+    rows->header()->sectionClicked(2);
+    dashboard.setFormat({true});
+    assert(home->text(2)=="/home" && home->text(4)==amount(1500,{true})+" / "+amount(2000,{true}));
+    rows->header()->sectionClicked(4);
+    rows->header()->sectionClicked(4);
+    assert(rows->topLevelItem(0)==home && rows->topLevelItem(1)->text(4)=="Shared with /home");
     auto both=DriveScope::select(r,{1,2,3,4,5,6});
     assert(!both->snapshots && groupDrives(r,both.get())[0].capacity==2100);
     r.perVolume[3].alias=true;
@@ -127,6 +136,15 @@ void sharedDrives() {
     assert(tree.forNode(r.items.size()+4).row()==3);
     auto index=tree.forNode(two->stats.live.files.front());
     assert(index.isValid() && index.parent().parent().row()==3);
+    const QPersistentModelIndex file=index;
+    for (int col=0;col<TreeModel::Columns;++col) {
+        tree.sortBy(col);
+        assert(file.isValid() && file==tree.forNode(index.internalId()));
+        for (int row=0;row<tree.rowCount();++row) {
+            auto node=tree.index(row,0);
+            assert(tree.forNode(node.internalId())==node && two->includes(node.internalId()-r.items.size()));
+        }
+    }
     MapLevel map;
     map.driveScope=two;
     map.load(&r,false,r.items.size()+1);
@@ -430,9 +448,17 @@ void testDrives(const Inventory &drives,void (*preview)(QWidget &)) {
     list=picker->findChild<QTreeWidget*>("visibleDrives");
     parent=list->topLevelItem(0);
     assert(list->topLevelItemCount()==2 && parent->childCount()==2 && parent->isExpanded());
-    list->setCurrentItem(parent->child(1));
+    auto work=parent->child(1);
+    list->setCurrentItem(work);
+    auto headings=list->header();
+    for (int col:{0,0,1,2}) {
+        QTest::mouseClick(headings->viewport(),Qt::LeftButton,{},
+                          {headings->sectionViewportPosition(col)+10,headings->height()/2});
+        assert(list->currentItem()==work && work->parent()==parent && parent->isExpanded());
+        assert(tree->rowCount()==3 && work->checkState(0)==Qt::Checked);
+    }
     QTest::keyClick(list,Qt::Key_Space);
-    assert(tree->rowCount()==2 && parent->checkState(0)==Qt::PartiallyChecked);
+    assert(tree->rowCount()==2 && parent->checkState(0)==Qt::PartiallyChecked && work->checkState(0)==Qt::Unchecked);
     list->setCurrentItem(parent);
     QTest::keyClick(list,Qt::Key_Left);
     assert(!parent->isExpanded() && tree->rowCount()==2);

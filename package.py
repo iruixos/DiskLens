@@ -28,6 +28,7 @@ DOCUMENTATION = ["README.md", "CHANGELOG.md", "UPDATES.md", "LICENSE", "THIRD_PA
     "size-ranking", "size-tree", "sizes-compact", "helper-review", "helper-terminal", "helper-success",
     "helper-input", "helper-debian", "helper-fedora", "helper-atomic", "helper-restart",
     "changes-ready", "changes", "changes-compact", "change-summary", "drive-summary",
+    "sort-changes", "sort-items", "sort-tree",
     "theme-contrast", "theme-ultraviolet", "theme-terminal",
     "theme-light", "theme-solar", "theme-glacier", "theme-atlas", "theme-aurora", "theme-graphite",
     "theme-sea-glass", "theme-developer", "developer-highlight")), "docs/circular-preview.gif"]

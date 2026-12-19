@@ -24,7 +24,7 @@ struct Navigation {
     struct View {
         std::vector<Bookmark> expanded;
         std::optional<Bookmark> selected,top;
-        int column=0,horizontal=0;
+        int column=0,horizontal=0,sortColumn=-1;
     };
     View drives,all;
     std::optional<Bookmark> mapFolder,mapSelection;

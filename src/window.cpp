@@ -163,15 +163,6 @@ class MountChoice final : public QComboBox {
 };
 
 class ResultsView : public QTreeView {
-    void sortBySize(int column) {
-        auto sizes=static_cast<SizeModel*>(model());
-        const int old=sizes->sortColumn();
-        const bool reverse=sizes->isAscending();
-        sizes->sortBy(column);
-        if (old==sizes->sortColumn() && reverse==sizes->isAscending()) return;
-        if (selectionModel()->hasSelection()) scrollTo(currentIndex());
-        else scrollToTop();
-    }
 protected:
     void fitColumn(int column,int normal,int compact) {
         const int current=columnWidth(column);
@@ -183,7 +174,11 @@ public:
         setModel(sizes);
         header()->setSortIndicatorShown(false);
         header()->setSectionsClickable(true);
-        connect(header(),&QHeaderView::sectionClicked,this,&ResultsView::sortBySize);
+        connect(header(),&QHeaderView::sectionClicked,sizes,&SizeModel::sortBy);
+        connect(sizes,&QAbstractItemModel::layoutChanged,this,[this]{
+            if (selectionModel()->hasSelection()) scrollTo(currentIndex());
+            else scrollToTop();
+        });
     }
     QSet<Id> expandedNodes;
     void reset() override {
@@ -253,7 +248,8 @@ public:
         }
         if (event->modifiers()==Qt::AltModifier && (event->key()==Qt::Key_1 || event->key()==Qt::Key_2)) {
             const auto by=event->key()==Qt::Key_1?SizeMetric::Allocated:SizeMetric::Apparent;
-            sortBySize(static_cast<SizeModel*>(model())->sizeColumn(by));
+            auto sizes=static_cast<SizeModel*>(model());
+            sizes->sortBy(sizes->sizeColumn(by));
             event->accept();
             return;
         }
@@ -271,9 +267,10 @@ class DriveView final : public ResultsView {
     void resizeEvent(QResizeEvent *event) override {
         ResultsView::resizeEvent(event);
         if (!header()->count()) return;
-        fitColumn(TreeModel::Drive,156,118);
-        fitColumn(TreeModel::Type,144,110);
-        fitColumn(TreeModel::Share,128,108);
+        // Leave room for the arrow with the wider fonts on the portable build.
+        fitColumn(TreeModel::Drive,156,130);
+        fitColumn(TreeModel::Type,144,124);
+        fitColumn(TreeModel::Share,128,116);
         fitColumn(TreeModel::Size,122,109);
         fitColumn(TreeModel::Apparent,122,109);
     }
@@ -318,7 +315,7 @@ class ItemsView final : public ResultsView {
     void resizeEvent(QResizeEvent *event) override {
         ResultsView::resizeEvent(event);
         if (!header()->count()) return;
-        fitColumn(ItemModel::Drive,156,118);
+        fitColumn(ItemModel::Drive,156,130);
         fitColumn(ItemModel::Type,125,96);
         fitColumn(ItemModel::Size,122,109);
         fitColumn(ItemModel::Apparent,122,109);
@@ -752,6 +749,7 @@ Window::~Window() {
     if (closeNotice) closeNotice->reject();
     treeModel->setReport(nullptr);
     model->setReport(nullptr);
+    changeView->setReport(nullptr,nullptr);
 }
 
 void Window::closeEvent(QCloseEvent *event) {
@@ -1103,12 +1101,12 @@ QWidget *Window::driveTree() {
     treeModel=new TreeModel(tree);
     view->setSizeModel(treeModel);
     auto refresh=[this,note]{
-        QString text="Click a size column to sort. Nested snapshots stay separate.";
+        QString text="Click a heading to sort within each folder. Nested snapshots stay separate.";
         if (report && report->legacySizes) text="Update the admin helper and rescan to compare apparent sizes.";
         else if (!tree->isColumnHidden(TreeModel::Share))
             text=treeModel->sortMetric()==SizeMetric::Allocated?
-                "Parent shares use allocated size. Click either size column to sort.":
-                "Parent shares use apparent size. Click either size column to sort.";
+                "Parent shares use allocated size. Click any heading to sort.":
+                "Parent shares use apparent size. Click any heading to sort.";
         note->setText(text);
         note->setToolTip(text+"\nFolders include subfolders. Nested snapshots stay separate.");
     };
@@ -1296,7 +1294,7 @@ QWidget *Window::itemActions(QTreeView *view) {
         else if (!driveView && report->legacySizes) text="Update the admin helper and rescan to compare apparent sizes.";
         else if (condensedView()) text="Condensed list. Sizes include unlisted entries.";
         else if (driveView) text="Expand a mount or folder to see its contents.";
-        else if (advanced.active()) text="Select a match to see its path. Click either size column to sort.";
+        else if (advanced.active()) text="Select a match to see its path. Click any heading to sort.";
         else if (itemFilter().category.active()) text="Files in this category. Choose All types to clear the category filter.";
         else if (kind->currentIndex()==ItemModel::Files) text="Files from all folders in the selected drives.";
         else if (!search->text().isEmpty()) text="Expand matching folders to browse their contents.";
@@ -1557,6 +1555,9 @@ void Window::applySettings() {
     QSignalBlocker block(rankLimit);
     rankLimit->setCurrentIndex(std::find(Settings::limits.begin(),Settings::limits.end(),choices.rankCount)
                                -Settings::limits.begin());
+    if (!choices.percentages && treeModel->sortColumn()==TreeModel::Share)
+        treeModel->sort(treeModel->sizeColumn(treeModel->sortMetric()),
+                        treeModel->isAscending()?Qt::AscendingOrder:Qt::DescendingOrder);
     tree->setColumnHidden(TreeModel::Share,!choices.percentages);
     treeModel->format=model->format=summary->format=choices.sizes;
     refreshItemTotals();
@@ -2045,6 +2046,8 @@ void Window::rememberView(Navigation &view,bool sameReport) {
     view.query=search->text();
     view.filter=itemFilter();
     view.ascending=model->isAscending();
+    view.all.sortColumn=model->chosenColumn();
+    view.drives.sortColumn=treeModel->chosenColumn();
     view.itemMetric=model->sortMetric();
     view.treeMetric=treeModel->sortMetric();
     view.treeAscending=treeModel->isAscending();
@@ -2334,8 +2337,10 @@ void Window::displayReport(Navigation &navigation) {
     search->setText(navigation.query);
     setItemFilter(navigation.filter);
     volume->setCurrentIndex(navigation.volume<0?0:qMax(0,volume->findData(navigation.volume,Qt::UserRole+1)));
-    model->setReport(report.get(),std::move(navigation.rows),navigation.ascending,navigation.itemMetric);
-    treeModel->setReport(report.get(),navigation.treeMetric,navigation.treeAscending,driveScope);
+    model->setReport(report.get(),std::move(navigation.rows),navigation.ascending,navigation.itemMetric,navigation.all.sortColumn);
+    const auto sort=navigation.drives.sortColumn;
+    treeModel->setReport(report.get(),navigation.treeMetric,navigation.treeAscending,driveScope,
+        !choices.percentages && sort==TreeModel::Share?treeModel->sizeColumn(navigation.treeMetric):sort);
     resetControls();
     if (!navigation.saved && r.volumes.size()==1) tree->expand(treeModel->index(0,0));
     navigation.restore(tree,items);

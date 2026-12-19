@@ -424,6 +424,7 @@ void apply(Theme id,unsigned highlight) {
     QHeaderView::section { background:palette(button); color:@secondary; padding:10px 12px; border:none;
         border-bottom:1px solid palette(mid); font-size:13px; font-weight:600; }
     QTreeView#tree QHeaderView::section, QTreeView#items QHeaderView::section { padding:10px 7px; }
+    QHeaderView::section:hover { background:palette(highlight); color:palette(highlighted-text); }
     QScrollBar { background:palette(base); border:none; }
     QScrollBar:vertical { width:12px; }
     QScrollBar:horizontal { height:12px; }

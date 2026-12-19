@@ -8,7 +8,7 @@ RCC ?= $(shell pkg-config --variable=libexecdir Qt6Core)/rcc
 UI = build/theme.o build/tree.o build/items.o build/desktop.o build/brandcredit.o build/assets.o build/header.o build/window.o build/widgets.o build/scandial.o build/logout.o build/preference.o build/navigation.o
 
 UI += build/chooser.o build/folders.o build/profile.o build/activity.o build/settings.o build/installation.o
-UI += build/theme_art.o build/theme_picker.o
+UI += build/theme_art.o build/theme_picker.o build/sorting.o
 UI += build/storage_map.o build/dashboard.o build/drive_scope.o build/type_view.o build/filters.o build/filter_dialog.o
 UI += build/helper_package.o build/helper_terminal.o build/comparison.o build/change_view.o build/change_summary.o
 UI += build/updates.o build/update_view.o build/pyramid.o build/disk_stack.o build/drive_filter.o build/wayland_icons.o
@@ -56,7 +56,7 @@ SESSION_CALLS = SmcOpenConnection SmcCloseConnection SmcSetProperties SmcGetIceC
     IceSetShutdownNegotiation IceConnectionNumber IceProcessMessages SmcInteractRequest \
     SmcInteractDone SmcSaveYourselfDone
 build/check: LDFLAGS += $(foreach call,$(SESSION_CALLS) lstat readlink,-Wl,--wrap=$(call))
-CHECKS = check large storage logout settings visualization file_types rankings filters sizes terminal helper_packages changes themes drives
+CHECKS = check large storage logout settings visualization file_types rankings filters sizes terminal helper_packages changes themes drives sorting
 build/tests/%.o: tests/%.cpp
 	@mkdir -p build/tests
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(shell pkg-config --cflags Qt6Test) -UNDEBUG -MMD -MP -c $< -o $@

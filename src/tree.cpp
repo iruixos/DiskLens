@@ -5,11 +5,34 @@
 #include <algorithm>
 
 namespace lens {
-void TreeModel::setReport(const Report *r,SizeMetric by,bool reverse,DriveFilter scope) {
+void TreeModel::setReport(const Report *r,SizeMetric by,bool reverse,DriveFilter scope,int column) {
     beginResetModel();
+    setSizeOrder(r,by,column<0 || column>=Size?reverse:false);
     driveScope=std::move(scope);
-    setSizeOrder(r,by,reverse);
     endResetModel();
+    if (column>=0) sort(column,reverse?Qt::AscendingOrder:Qt::DescendingOrder);
+}
+
+RowOrder TreeModel::orderMounts(ColumnOrder order) const {
+    const Id count=rowCount();
+    if (order.column==Share || count<2) return {};
+    auto mount=[&](Id pos){return driveScope?driveScope->mounts[pos]:pos;};
+    if (order.column>=Size) {
+        auto value=[&](Id pos) {
+            const Id id=mount(pos);
+            if (id>=report->volumes.size()) return unknownSize;
+            const auto &v=report->perVolume[id];
+            if (!v.hasUsage(report->stopped && report->lastMount==id)) return unknownSize;
+            return order.column==Size?v.liveBytes():v.apparent;
+        };
+        return RowOrder::build(count,{},[&](Id a,Id b){return order.size(value(a),value(b));});
+    }
+    std::vector<std::string> labels;
+    for (Id pos=0;pos<count;++pos) {
+        const auto idx=createIndex(pos,order.column,quintptr(report->items.size()+mount(pos)));
+        labels.push_back(data(idx,Qt::DisplayRole).toString().toStdString());
+    }
+    return RowOrder::build(count,{},[&](Id a,Id b){return order.compare(compareNames(labels[a],labels[b]),0);});
 }
 
 int TreeModel::rowCount(const QModelIndex &parent) const {
@@ -25,8 +48,11 @@ QModelIndex TreeModel::index(int row,int column,const QModelIndex &parent) const
     quintptr node;
     if (parent.isValid()) {
         const auto siblings=report->siblings(parent.internalId(),metric);
-        node=siblings[report->sortedRow(siblings,row,metric,ascending)];
-    } else node=report->items.size()+(driveScope?driveScope->mounts[row]:Id(row));
+        node=siblings[mapRow(parent.internalId(),siblings,row)];
+    } else {
+        const auto pos=mapMount(row);
+        node=report->items.size()+(driveScope?driveScope->mounts[pos]:pos);
+    }
     return createIndex(row,column,node);
 }
 
@@ -35,7 +61,8 @@ QModelIndex TreeModel::forNode(Id node,int column) const {
     if (driveScope && !driveScope->contains(*report,node)) return {};
     if (node>=report->items.size() || report->items[node].has(Root)) {
         auto mount=node>=report->items.size()?Id(node-report->items.size()):report->items[node].volume;
-        return index(driveScope?driveScope->position[mount]:int(mount),column);
+        const Id pos=driveScope?Id(driveScope->position[mount]):mount;
+        return pos<Id(rowCount())?index(mapMount(pos,true),column):QModelIndex{};
     }
     const auto parent=report->parentNode(node);
     const auto siblings=report->siblings(parent,metric);
@@ -43,7 +70,7 @@ QModelIndex TreeModel::forNode(Id node,int column) const {
         std::lower_bound(siblings.begin(),siblings.end(),node,[this](Id a,Id b){
             return report->largerFirst(a,b,metric);
         })-siblings.begin();
-    return createIndex(report->sortedRow(siblings,row,metric,ascending),column,quintptr(node));
+    return createIndex(mapRow(parent,siblings,row,true),column,quintptr(node));
 }
 
 QModelIndex TreeModel::parent(const QModelIndex &child) const {
@@ -55,10 +82,10 @@ QVariant TreeModel::headerData(int section,Qt::Orientation orientation,int role)
     static const char *labels[]={"Mount point / name","Drive / mount","Type / status","% of parent"};
     if (orientation!=Qt::Horizontal || section<0 || section>=Columns) return {};
     if (section>=Size) return sizeHeader(section,role);
-    if (role==Qt::DisplayRole) return labels[section];
-    if (role==Qt::ToolTipRole && section==Share)
-        return metric==SizeMetric::Allocated?"Share of the parent's allocated size":"Share of the parent's apparent size";
-    return {};
+    QString help;
+    if (section==Share)
+        help=metric==SizeMetric::Allocated?"Share of the parent's allocated size":"Share of the parent's apparent size";
+    return heading(section,role,labels[section],help);
 }
 
 QVariant TreeModel::data(const QModelIndex &idx,int role) const {

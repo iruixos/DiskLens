@@ -51,6 +51,7 @@ void checkFileTypes(const Inventory &,void (*)(QWidget &));
 void testRanks(const Inventory &,void (*)(QWidget &));
 void testFilters(const Inventory &,void (*)(QWidget &));
 void testSizes(const Inventory &,void (*)(QWidget &));
+void testSorting();
 void testTerminal(void (*)(QWidget &));
 void testHelperPackages(void (*)(QWidget &));
 void testChanges(const Inventory &,void (*)(QWidget &));
@@ -1712,8 +1713,13 @@ static void checkTargets(Inventory devices) {
         preview(*box);
         box->findChild<QCheckBox*>("targetExternal")->click();
         assert(!mounts->topLevelItem(1)->isDisabled());
-        mounts->topLevelItem(1)->child(0)->setCheckState(0,Qt::Checked);
-        mounts->topLevelItem(0)->setCheckState(0,Qt::Unchecked);
+        auto internal=mounts->topLevelItem(0),external=mounts->topLevelItem(1);
+        auto header=mounts->header();
+        QTest::mouseClick(header->viewport(),Qt::LeftButton,{},
+                          {header->sectionViewportPosition(2)+10,header->height()/2});
+        assert(mounts->topLevelItem(0)==external && internal->child(0)->checkState(0)==Qt::Checked);
+        external->child(0)->setCheckState(0,Qt::Checked);
+        internal->setCheckState(0,Qt::Unchecked);
         go->click();
     });
     ready();
@@ -2401,6 +2407,7 @@ int main(int argc,char **argv) {
     testRanks(drives,preview);
     testFilters(drives,preview);
     testSizes(drives,preview);
+    testSorting();
     testTerminal(preview);
     testHelperPackages(preview);
     testChanges(drives,preview);

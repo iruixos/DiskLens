@@ -1,5 +1,16 @@
 # DiskLens release notes
 
+## 1.1.0beta8
+
+**Sort your scan results.** Click any column heading in **All items**, **Drive tree** or either **Changes** table. Click the same heading again to reverse the order.
+
+- **Trend** sorts by the size of a change in either direction. **Change** sorts from gains to losses or the reverse.
+- File names sort naturally, so Chapter 2 comes before Chapter 10. Missing measurements stay at the bottom, separate from zero bytes.
+- Expanded folders keep their contents together. Large lists sort in the background.
+- You can also sort the tables in Overview, File types, File age, Drives and Scan target.
+
+This is a pre-release. The 1.0.0 admin helper remains compatible.
+
 ## 1.1.0beta7
 
 **Explore file age.** In **File types**, choose **File age** to see how much space files occupy by last modification date. Select a time range to open the matching files in **All items**.

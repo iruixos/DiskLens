@@ -1,4 +1,5 @@
 #include "dashboard.hpp"
+#include "column_table.hpp"
 #include "theme.hpp"
 #include <QBoxLayout>
 #include <QHeaderView>
@@ -219,7 +220,7 @@ DriveDashboard::DriveDashboard() {
         });
     }
     more=pager(1,"Next drive");
-    details=new QTreeWidget;
+    details=new ColumnTable(4);
     details->setObjectName("driveMounts");
     details->setAccessibleName("Mounted filesystems and partitions");
     details->setHeaderLabels({"Partition / device","Filesystem","Mounted at","Encryption","Filesystem usage"});
@@ -306,7 +307,8 @@ void DriveDashboard::describe() {
     for (Id i:groups[expanded].mounts) {
         const auto &v=report->volumes[i];
         const QString encryption=v.hardware.encrypted?"dm-crypt":"Unknown";
-        new QTreeWidgetItem(details,{deviceName(v),formatName(v),display(v.path),encryption});
+        auto row=new ColumnItem(details,{deviceName(v),formatName(v),display(v.path),encryption});
+        row->setData(0,Qt::UserRole,i);
     }
     updateUsage();
     details->show();
@@ -319,25 +321,34 @@ void DriveDashboard::changeEvent(QEvent *event) {
 }
 
 void DriveDashboard::updateUsage() {
-    int index=0;
+    // A shared filesystem keeps the same representative after sorting.
     std::map<Id,Id> firstVisible;
     for (Id i:groups[expanded].mounts) {
+        const auto fs=report->perVolume[i].filesystem;
+        if (fs!=none) firstVisible.emplace(fs,i);
+    }
+    for (int index=0;index<details->topLevelItemCount();++index) {
+        auto row=static_cast<ColumnItem*>(details->topLevelItem(index));
+        const Id i=row->data(0,Qt::UserRole).toUInt();
         const auto &m=report->perVolume[i];
-        auto row=details->topLevelItem(index++);
         const auto &v=report->volumes[i];
         row->setForeground(0,driveColor(v));
         if (v.hardware.encrypted) row->setForeground(3,colors.good);
         QString usage="Unavailable";
+        uint64_t used=unknownSize;
         if (m.filesystem!=none) {
-            const auto [it,first]=firstVisible.emplace(m.filesystem,i);
+            const Id first=firstVisible.at(m.filesystem);
             const auto &fs=report->perVolume[m.filesystem];
-            usage=first?amount(fs.used,format)+" / "+amount(fs.capacity,format):
-                        "Shared with "+display(report->volumes[it->second].path);
+            if (first==i) used=fs.used;
+            usage=first==i?amount(fs.used,format)+" / "+amount(fs.capacity,format):
+                           "Shared with "+display(report->volumes[first].path);
         }
+        row->measurement(4,used);
         row->setText(4,usage);
         const auto note=mountInfo(report->volumes[i])+"\n"+row->text(0)+"  ·  "+row->text(3)+"\n"+usage;
         for (int c=0;c<5;++c) row->setToolTip(c,note);
     }
+    details->applyOrder();
 }
 
 void DriveDashboard::fit(int windowHeight) {

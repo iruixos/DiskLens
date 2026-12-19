@@ -16,6 +16,7 @@ struct ChangeSelection {
     SizeMetric metric=SizeMetric::Allocated;
     Comparison::Filter filter=Comparison::Changes;
     bool summary=false;
+    ColumnOrder order;
 };
 
 class ChangeView final: public QWidget {
@@ -32,13 +33,15 @@ class ChangeView final: public QWidget {
     const Report *report=nullptr;
     DriveFilter driveScope;
     Comparison::Group filtered;
+    bool followSelection=false;
     const Comparison::Group &selectedGroup();
-    void populate();
+    void populate(bool keepRows=false);
     void details();
     void fit();
     void resizeEvent(QResizeEvent *) override;
 public:
     ChangeView();
+    ~ChangeView() override;
     std::function<void()> compareAgain;
     std::function<void(Id)> showInTree;
     void setReport(const Report *,const Comparison *,ChangeSelection restore={},DriveFilter drives={});

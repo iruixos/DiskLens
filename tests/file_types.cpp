@@ -6,6 +6,7 @@
 #include <QComboBox>
 #include <QDBusMessage>
 #include <QDialog>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -249,11 +250,23 @@ void checkFileTypes(const Inventory &drives,void (*preview)(QWidget &)) {
     table->setFocus();
     QTest::keyClick(table,Qt::Key_Down);
     assert(table->currentItem()->text(0)=="Games" && details->text().startsWith("Games"));
+    auto sortBy=[](QTreeWidget *list,int column) {
+        const auto header=list->header();
+        QTest::mouseClick(header->viewport(),Qt::LeftButton,{},
+            {header->sectionViewportPosition(column)+header->sectionSize(column)/2,header->height()/2});
+        QApplication::processEvents();
+    };
+    sortBy(table,0);
+    assert(table->headerItem()->text(0)=="Category ↑" && table->currentItem()->text(0)=="Games");
+    for (int i=1;i<table->topLevelItemCount();++i)
+        assert(table->topLevelItem(i-1)->text(0)<=table->topLevelItem(i)->text(0));
     auto point=ring->rect().center()+QPoint(ring->height()/5,-ring->height()/3);
     QTest::mouseMove(ring,point);
     assert(details->text().startsWith("Games"));
     QTest::mouseClick(ring,Qt::LeftButton,{},point);
     assert(table->currentItem()->text(0)=="Video" && details->text().startsWith("Video"));
+    sortBy(table,2);
+    assert(table->topLevelItem(0)==table->currentItem() && table->headerItem()->text(2)=="Allocated ↓");
     QTest::keyClick(table,Qt::Key_Return);
     assert(tabs->currentIndex()==2 && kind->currentText()=="Video · Live" && model->rowCount()==2);
     for (int i=0;i<2;++i) assert(!model->hasChildren(model->index(i,0)));
@@ -264,7 +277,7 @@ void checkFileTypes(const Inventory &drives,void (*preview)(QWidget &)) {
     tabs->setCurrentIndex(4);
     scope->setCurrentIndex(1);
     assert(total->text().contains("4 files") && total->text().contains("referenced"));
-    assert(table->topLevelItemCount()==4 && table->headerItem()->text(2)=="Referenced");
+    assert(table->topLevelItemCount()==4 && table->headerItem()->text(2)=="Referenced ↓");
     assert(table->currentItem()->text(0)=="Video");
     preview(w);
     button->click();
@@ -334,6 +347,13 @@ void checkFileTypes(const Inventory &drives,void (*preview)(QWidget &)) {
     QApplication::processEvents();
     preview(w);
     auto old=chart->topLevelItem(4);
+    sortBy(chart,0);
+    sortBy(chart,0);
+    assert(chart->topLevelItem(0)==old && chart->headerItem()->text(0)=="Last modified ↑");
+    sortBy(chart,1);
+    for (int i=1;i<chart->topLevelItemCount();++i)
+        assert(chart->topLevelItem(i-1)->text(1).toInt()>=chart->topLevelItem(i)->text(1).toInt());
+    sortBy(chart,0);
     assert(old->text(1)=="2" && old->text(3).contains('%'));
     QTest::mouseClick(chart->viewport(),Qt::LeftButton,{},chart->visualItemRect(old).center());
     assert(tabs->currentIndex()==2 && kind->currentText()=="Over 365 days · Live" && model->rowCount()==2);
