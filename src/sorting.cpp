@@ -40,12 +40,12 @@ int compareNames(std::string_view a,std::string_view b) {
     return int(!a.empty())-int(!b.empty());
 }
 
-// Resolve each distinct parent once, even if thousands of files are in it.
-// Rank equal paths together across scans. Cap retained path text so deeply
-// nested names cannot require a full copy of every absolute path.
-RowOrder orderFolders(Id count,ColumnOrder order,std::stop_token stop,
-                      const std::function<uint64_t(Id)> &key,const std::function<std::string(Id)> &path) {
-    std::vector<Id> folder(count),representatives;
+// Resolve repeated labels once. Different keys can still compare equal
+// (for example, the same folder in two scans). Bound retained path text
+// so deeply nested names never require a copy of every absolute path.
+RowOrder orderLabels(Id count,ColumnOrder order,std::stop_token stop,
+                     const std::function<uint64_t(Id)> &key,const std::function<std::string(Id)> &label) {
+    std::vector<Id> group(count),representatives;
     std::vector<std::string> names;
     size_t retained=0;
     {
@@ -53,11 +53,11 @@ RowOrder orderFolders(Id count,ColumnOrder order,std::stop_token stop,
         for (Id pos=0;pos<count;++pos) {
             if (!(pos&2047)) RowOrder::checkpoint(stop);
             auto [it,inserted]=known.try_emplace(key(pos),Id(known.size()));
-            folder[pos]=it->second;
+            group[pos]=it->second;
             if (!inserted) continue;
             representatives.push_back(pos);
             if (retained<32*1024*1024) {
-                names.push_back(path(pos));
+                names.push_back(label(pos));
                 retained+=names.back().size();
             }
         }
@@ -65,15 +65,44 @@ RowOrder orderFolders(Id count,ColumnOrder order,std::stop_token stop,
     if (representatives.size()<2) return {};
     auto compare=[&](Id a,Id b) {
         if (a<names.size() && b<names.size()) return compareNames(names[a],names[b]);
-        return compareNames(path(representatives[a]),path(representatives[b]));
+        return compareNames(label(representatives[a]),label(representatives[b]));
     };
-    auto parents=RowOrder::build(representatives.size(),stop,compare);
+    auto sorted=RowOrder::build(representatives.size(),stop,compare);
     std::vector<Id> rank(representatives.size());
     for (Id i=1;i<rank.size();++i) {
         if (!(i&2047)) RowOrder::checkpoint(stop);
-        const auto prev=parents.source(i-1),next=parents.source(i);
+        const auto prev=sorted.source(i-1),next=sorted.source(i);
         rank[next]=rank[prev]+(compare(prev,next)!=0);
     }
-    return RowOrder::build(count,stop,[&](Id a,Id b){return order.compare(rank[folder[a]],rank[folder[b]]);});
+    // Each distinct label now has a small integer rank. Count its rows,
+    // then place them in source order so ties stay stable in both directions.
+    auto &offsets=representatives;
+    std::fill(offsets.begin(),offsets.end(),0);
+    bool ordered=true;
+    for (Id i=0;i<count;++i) {
+        if (!(i&2047)) RowOrder::checkpoint(stop);
+        const Id value=rank[group[i]];
+        group[i]=order.ascending?value:Id(rank.size()-1-value);
+        ++offsets[group[i]];
+        if (i && group[i]<group[i-1]) ordered=false;
+    }
+    if (ordered) return {};
+    Id start=0;
+    for (Id i=0;i<offsets.size();++i) {
+        if (!(i&2047)) RowOrder::checkpoint(stop);
+        const Id length=offsets[i];
+        offsets[i]=start;
+        start+=length;
+    }
+    RowOrder out;
+    out.rows.resize(count);
+    for (Id i=0;i<count;++i) {
+        if (!(i&2047)) RowOrder::checkpoint(stop);
+        const Id pos=offsets[group[i]]++;
+        out.rows[pos]=i;
+        group[i]=pos;
+    }
+    out.positions=std::move(group);
+    return out;
 }
 }

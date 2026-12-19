@@ -197,6 +197,25 @@ void testSorting() {
     assert(compareNames("a20","A3")>0 && compareNames("5","0005")==0);
     assert(compareNames("Épisode 2","épisode 10")<0);
     assert(compareNames("9","123456789012345678901234567890")<0);
+    // Distinct IDs can share a displayed label or differ only in case
+    // and leading zeros. Both directions must preserve source order on ties.
+    const std::array<std::string,7> labels={"a10","a2","É1","A02","é01","a2","a100"};
+    auto key=[&](Id pos){return (pos*5)%labels.size();};
+    auto text=[&](Id pos){return labels[key(pos)];};
+    for (bool ascending:{false,true}) {
+        ColumnOrder order{0,ascending};
+        const Id count=10007;
+        const auto grouped=orderLabels(count,order,{},key,text);
+        std::vector<Id> expected(count);
+        std::iota(expected.begin(),expected.end(),0u);
+        std::stable_sort(expected.begin(),expected.end(),[&](Id a,Id b) {
+            return order.compare(compareNames(text(a),text(b)),0)<0;
+        });
+        for (Id i=0;i<count;++i) {
+            assert(grouped.source(i)==expected[i]);
+            assert(grouped.view(expected[i])==i);
+        }
+    }
     auto scan=fixture(true);
     hierarchy(scan);
     changes(scan);

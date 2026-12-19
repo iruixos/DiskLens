@@ -1,5 +1,14 @@
 # DiskLens release notes
 
+## 1.1.0beta10
+
+**Faster results on large scans.** Beta 10 sorts files by size faster and reuses that order for unchanged files when you rescan.
+
+- Find files sooner by typing part of a name in **All items** or choosing a category in **File types**.
+- Sort long lists by **Name** faster in **All items** and **Drive tree**. Your selection stays with the same files.
+
+Your settings stay the same. The 1.0.0 admin helper remains compatible.
+
 ## 1.1.0beta9
 
 **Less waiting before an update starts downloading.** DiskLens now checks release files in parallel and reuses its GitHub connections during each check. This also speeds up checks when you’re already up to date.

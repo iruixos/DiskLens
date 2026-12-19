@@ -858,6 +858,51 @@ Report collectMetadata(const Inventory &inventory,bool external,Progress &progre
     return Walker(progress,cancel).run(inventory,external,fallback);
 }
 
+// The input IDs are ascending. Stable byte passes preserve that tie break
+// without chasing two entries per comparison on large scans. The sibling
+// buffer is still empty and will be completely filled by buildTree.
+static void rankSizes(Report &r,std::vector<Id> &ids,SizeMetric metric,Pacer &pacer) {
+    if (ids.size()<4096) {
+        unsigned comparisons=0;
+        std::sort(ids.begin(),ids.end(),[&](Id a,Id b) {
+            if (!(++comparisons&8191)) pacer.indexCheckpoint();
+            return r.largerFirst(a,b,metric);
+        });
+        return;
+    }
+    auto key=[&](Id id) {
+        const auto size=r.items[id].size(metric);
+        // Largest known size first, zero next to last, unknown last.
+        return size==unknownSize?unknownSize:unknownSize-1-size;
+    };
+    std::array<std::array<Id,256>,8> bins{};
+    for (size_t i=0;i<ids.size();++i) {
+        if (!(i&8191)) pacer.indexCheckpoint();
+        auto value=key(ids[i]);
+        for (auto &pass:bins) {
+            ++pass[value&255];
+            value>>=8;
+        }
+    }
+    r.children.resize(ids.size());
+    for (unsigned byte=0;byte<bins.size();++byte) {
+        auto &offset=bins[byte];
+        if (std::ranges::find(offset,ids.size())!=offset.end()) continue;
+        Id next=0;
+        for (auto &count:offset) {
+            const auto start=next;
+            next+=count;
+            count=start;
+        }
+        for (size_t i=0;i<ids.size();++i) {
+            if (!(i&8191)) pacer.indexCheckpoint();
+            const auto id=ids[i];
+            r.children[offset[(key(id)>>(8*byte))&255]++]=id;
+        }
+        ids.swap(r.children);
+    }
+}
+
 static void rankRows(Report &result,Pacer &pacer) {
     pacer.indexCheckpoint();
     if (result.ageReference==unknownModified) result.ageReference=std::time(nullptr);
@@ -899,18 +944,12 @@ static void rankRows(Report &result,Pacer &pacer) {
         result.items[e.parent].includeChild(e);
         result.order.push_back(id);
     }
-    unsigned comparisons=0;
-    auto sort=[&](std::vector<Id> &rows,SizeMetric metric) {
-        std::sort(rows.begin(),rows.end(),[&](Id a,Id b) {
-            if ((++comparisons&8191)==0) pacer.indexCheckpoint();
-            return result.largerFirst(a,b,metric);
-        });
-    };
-    sort(result.order,SizeMetric::Allocated);
+    std::reverse(result.order.begin(),result.order.end());
+    if (lengths) result.apparentOrder=result.order;
+    rankSizes(result,result.order,SizeMetric::Allocated,pacer);
     if (lengths) {
         pacer.indexCheckpoint();
-        result.apparentOrder=result.order;
-        sort(result.apparentOrder,SizeMetric::Apparent);
+        rankSizes(result,result.apparentOrder,SizeMetric::Apparent,pacer);
     }
     buildTree(result,pacer);
 }

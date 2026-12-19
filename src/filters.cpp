@@ -95,6 +95,7 @@ class NameQuery {
     using Pattern=std::u32string;
     std::vector<Pattern> patterns;
     QStringList literals;
+    std::vector<std::string> plain;
     static bool matches(const Pattern &pattern,const std::u32string &text) {
         size_t p=0,retry=0;
         size_t i=0,next=0;
@@ -129,8 +130,29 @@ public:
             else term+=QChar::toCaseFolded(c);
         }
         finish();
+        if (patterns.empty())
+            for (const auto &term:std::as_const(literals)) plain.push_back(term.toStdString());
     }
     bool empty() const {return literals.isEmpty() && patterns.empty();}
+    bool accepts(const char *name) const {
+        // Avoid allocating a QString for each simple ASCII filename. A
+        // folded non-ASCII term cannot occur in the folded ASCII bytes.
+        // Keep Qt's conversion and case folding for all other inputs.
+        if (!plain.empty()) {
+            char folded[256];
+            size_t n=0;
+            while (n<sizeof(folded) && name[n] && static_cast<unsigned char>(name[n])<128) {
+                const char c=name[n];
+                folded[n++]=c>='A' && c<='Z'?char(c+'a'-'A'):c;
+            }
+            if (!name[n]) {
+                const std::string_view text(folded,n);
+                for (const auto &term:plain) if (text.find(term)==text.npos) return false;
+                return true;
+            }
+        }
+        return accepts(QString::fromUtf8(name));
+    }
     bool accepts(const QString &name) const {
         for (const auto &term:literals) if (!name.contains(term,Qt::CaseInsensitive)) return false;
         if (patterns.empty()) return true;
@@ -306,18 +328,32 @@ ItemRows ItemModel::collect(const Report &r,const QString &name,ItemFilter filte
     // Walk names in storage order. In the grouped view, a matching directory
     // makes its descendants browsable but contributes just one result.
     const bool needName=!query.empty() || !criteria.suffixes.isEmpty();
-    if (needName) {
-        out.inResult.resize(r.items.size(),false);
+    auto inCategory=[&](Id id) {
+        const auto &e=r.items[id];
+        if (e.has(Directory) || e.has(Duplicate) || e.has(InSnapshot)!=category.history) return false;
+        return category.byAge()?fileAge(e.modified,r.ageReference)==category.age:
+                                classify(r.name(id))==category.type;
+    };
+    // A file type drill-down also reads names. Classify sequentially and
+    // use the same temporary bits for both sort orders. With a search,
+    // classify just the matches instead.
+    const bool filterType=!needName && type==Files && category.active() && !category.byAge();
+    std::vector<bool> selected;
+    auto &matches=filterType?selected:out.inResult;
+    if (needName || filterType) {
+        matches.resize(r.items.size());
         for (Id id=0;id<r.items.size();++id) {
             if ((id&511)==0 && stop.stop_requested()) return {};
             const auto &e=r.items[id];
             if (e.has(Root) || !included(e.volume)) continue;
             if ((type==Directories && !e.has(Directory)) || (type==Files && e.has(Directory))) continue;
             if (!criteria.accepts(e)) continue;
-            if (!out.flat && out.inResult[e.parent]) out.inResult[id]=true;
+            if (filterType) matches[id]=inCategory(id);
+            else if (!out.flat && matches[e.parent]) matches[id]=true;
+            else if (criteria.suffixes.isEmpty()) matches[id]=query.accepts(r.name(id));
             else {
                 const auto text=QString::fromUtf8(r.name(id));
-                out.inResult[id]=criteria.accepts(text) && query.accepts(text);
+                matches[id]=criteria.accepts(text) && query.accepts(text);
             }
         }
     }
@@ -326,18 +362,14 @@ ItemRows ItemModel::collect(const Report &r,const QString &name,ItemFilter filte
     for (Id id:r.order) {
         if (stop.stop_requested()) return {};
         const auto &e=r.items[id];
-        if (needName) {
-            if (!out.inResult[id]) continue;
+        if (needName || filterType) {
+            if (!matches[id]) continue;
         } else {
             if (!included(e.volume)) continue;
             if ((type==Directories && !e.has(Directory)) || (type==Files && e.has(Directory))) continue;
             if (!criteria.accepts(e)) continue;
         }
-        if (category.active()) {
-            if (e.has(Directory) || e.has(Duplicate) || e.has(InSnapshot)!=category.history) continue;
-            if (category.byAge()?fileAge(e.modified,r.ageReference)!=category.age:
-                                  classify(r.name(id))!=category.type) continue;
-        }
+        if (category.active() && !filterType && !inCategory(id)) continue;
         if (out.flat || (!needName?r.items[e.parent].has(Root):!out.inResult[e.parent]))
             out.roots.push_back(id);
     }
@@ -352,11 +384,16 @@ ItemRows ItemModel::collect(const Report &r,const QString &name,ItemFilter filte
                 return r.largerFirst(a,b,SizeMetric::Apparent);
             });
         } else {
-            std::vector<bool> keep(r.items.size());
-            for (Id id:out.roots) {
-                if (stop.stop_requested()) return {};
-                keep[id]=true;
+            // A plain flat search has already marked exactly these roots.
+            const bool reuse=out.flat && needName && !category.active();
+            if (!reuse && !filterType) {
+                selected.resize(r.items.size());
+                for (Id id:out.roots) {
+                    if (stop.stop_requested()) return {};
+                    selected[id]=true;
+                }
             }
+            const auto &keep=reuse?out.inResult:selected;
             out.apparentRoots.reserve(out.roots.size());
             for (Id id:r.apparentOrder) {
                 if (stop.stop_requested()) return {};

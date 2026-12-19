@@ -97,7 +97,7 @@ class ChangeView::Model final: public QAbstractTableModel {
         const Id count=group->count(choice.filter);
         auto source=[&](Id pos){return group->at(choice.filter,pos);};
         if (order.column==Location)
-            return orderFolders(count,order,stop,[&](Id i){return comparison->parentKey(*report,source(i));},
+            return orderLabels(count,order,stop,[&](Id i){return comparison->parentKey(*report,source(i));},
                 [&](Id i){
                     auto value=comparison->path(*report,source(i));
                     value.resize(value.rfind('/')+1);

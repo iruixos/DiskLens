@@ -37,7 +37,7 @@ struct RowOrder {
         if (stop.stop_requested()) throw Stopped{};
     }
     template<class Compare>
-    static RowOrder build(Id count,std::stop_token stop,Compare compare) {
+    static RowOrder build(Id count,std::stop_token stop,Compare compare,std::vector<Id> *scratch=nullptr) {
         if (count<2) return {};
         RowOrder out;
         out.rows.resize(count);
@@ -50,6 +50,9 @@ struct RowOrder {
         };
         if (std::is_sorted(out.rows.begin(),out.rows.end(),less)) return {};
         std::sort(out.rows.begin(),out.rows.end(),less);
+        // The comparator has finished reading its temporary keys. Reuse
+        // their allocation for the inverse lookup instead of holding both.
+        if (scratch) out.positions=std::move(*scratch);
         out.positions.resize(count);
         for (Id i=0;i<count;++i) {
             if (!(i&8191)) checkpoint(stop);
@@ -59,8 +62,8 @@ struct RowOrder {
     }
 };
 
-RowOrder orderFolders(Id count,ColumnOrder order,std::stop_token stop,
-                      const std::function<uint64_t(Id)> &key,const std::function<std::string(Id)> &path);
+RowOrder orderLabels(Id count,ColumnOrder order,std::stop_token stop,
+                     const std::function<uint64_t(Id)> &key,const std::function<std::string(Id)> &label);
 
 // A model owns one cancellable sort. Stop it before releasing the immutable
 // report or results it reads. A queued completion may already be in flight.

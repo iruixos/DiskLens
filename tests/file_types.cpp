@@ -39,6 +39,10 @@ void extensions() {
     assert(classify("music.OGG")==Audio);
     assert(classify(".photo.PNG")==Pictures);
     assert(classify("letter.odt")==Documents);
+    // These suffixes start in the same lookup slot.
+    assert(classify("data.BSA")==Games);
+    assert(classify("data.DoC")==Documents);
+    assert(classify("data.Gif")==Pictures);
 }
 
 void ageBands() {

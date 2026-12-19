@@ -80,6 +80,18 @@ void matching(Inventory disks) {
     assert(result.path(b,files.at(Comparison::Reduction,2))=="Storage/broken\xfe");
     assert(result.path(b,files.rows[5])=="Storage/empty" && files.rows[5].before==none);
     assert(files.count(Comparison::Added)==1 && files.count(Comparison::Gone)==1);
+    // A report without size indexes uses the full comparison sort. Both
+    // paths must agree on ties, vanished paths and changes in one metric.
+    auto unranked=b;
+    unranked.order.clear();
+    unranked.apparentOrder.clear();
+    const auto direct=compare(a,unranked);
+    assert(direct.state==Comparison::Ready);
+    for (auto metric:{alloc,apparent}) for (bool file:{true,false}) {
+        const auto &x=result.group(false,file,metric),&y=direct.group(false,file,metric);
+        assert(x.rows==y.rows && x.changed==y.changed);
+        assert(x.growing==y.growing && x.shrinking==y.shrinking && x.added==y.added && x.gone==y.gone);
+    }
     assert(result.path(b,files.at(Comparison::Added,0))=="Storage/empty");
     assert(result.path(b,files.at(Comparison::Gone,0))=="Storage/old name/lost");
     // The devices reversed order. A lost path must follow its old mount,

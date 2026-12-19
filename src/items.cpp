@@ -26,23 +26,32 @@ RowOrder SizeModel::orderGroup(Id parent,ColumnOrder order,std::stop_token stop)
     const auto &r=*report;
     if (ids.size()<2) return {};
     auto entry=[&](Id pos)->const Entry &{return r.items[ids[pos]];};
-    auto text=[&](auto value) {
+    if (order.column==ItemModel::Name && ids.size()>=SortTask::threshold) {
+        // Gather only offsets, never a copy of the names. Looking through
+        // the size index and the full entry on every comparison is costly.
+        std::vector<Id> offsets(ids.size());
+        for (Id i=0;i<ids.size();++i) {
+            if (!(i&2047)) RowOrder::checkpoint(stop);
+            offsets[i]=entry(i).offset;
+        }
+        const auto names=r.names.data();
         return RowOrder::build(ids.size(),stop,[&](Id a,Id b) {
-            return order.compare(compareNames(value(a),value(b)),0);
-        });
-    };
+            return order.compare(compareNames(names+offsets[a],names+offsets[b]),0);
+        },&offsets);
+    }
     if (order.column==ItemModel::Name)
-        return text([&](Id pos){return r.name(ids[pos]);});
+        return RowOrder::build(ids.size(),stop,[&](Id a,Id b) {
+            return order.compare(compareNames(r.name(ids[a]),r.name(ids[b])),0);
+        });
     if (order.column==ItemModel::Drive) {
         if (parent!=none || r.volumes.size()<2) return {};
-        std::vector<std::string> labels;
-        for (const auto &m:r.volumes) labels.push_back(driveMount(m).toStdString());
-        return text([&](Id pos)->const auto &{return labels[entry(pos).volume];});
+        return orderLabels(ids.size(),order,stop,[&](Id pos){return entry(pos).volume;},
+                           [&](Id pos){return driveMount(r.volumes[entry(pos).volume]).toStdString();});
     }
     if (!tree && order.column==ItemModel::Location) {
         if (parent!=none) return {};
-        return orderFolders(ids.size(),order,stop,[&](Id pos){return entry(pos).parent;},
-                            [&](Id pos){return r.path(entry(pos).parent);});
+        return orderLabels(ids.size(),order,stop,[&](Id pos){return entry(pos).parent;},
+                           [&](Id pos){return r.path(entry(pos).parent);});
     }
     if (tree && order.column==TreeModel::Share) {
         // Siblings share one denominator. Compare exact sizes, excluding
@@ -54,15 +63,8 @@ RowOrder SizeModel::orderGroup(Id parent,ColumnOrder order,std::stop_token stop)
         const auto share=[&](Id pos){return entry(pos).countsInParent()?entry(pos).size(metric):unknownSize;};
         return RowOrder::build(ids.size(),stop,[&](Id a,Id b){return order.size(share(a),share(b));});
     }
-    // Only a handful of display labels exist. Generate each once instead
-    // of constructing QStrings for every comparison in a large file list.
-    std::unordered_map<uint16_t,std::string> types;
-    return text([&](Id pos)->const auto &{
-        const auto &e=entry(pos);
-        auto [it,inserted]=types.try_emplace(e.flags);
-        if (inserted) it->second=entryType(e).toStdString();
-        return it->second;
-    });
+    return orderLabels(ids.size(),order,stop,[&](Id pos){return entry(pos).flags;},
+                       [&](Id pos){return entryType(entry(pos)).toStdString();});
 }
 
 Id SizeModel::mapRow(Id parent,std::span<const Id> siblings,Id pos,bool inverse) const {

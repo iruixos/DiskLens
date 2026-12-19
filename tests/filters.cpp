@@ -156,6 +156,28 @@ void dateRanges(QDate day) {
     assert(ItemModel::collect(r,{},*result,-1).roots.empty());
 }
 
+void literalNames() {
+    Report r;
+    r.volumes={{1,"/data","/dev/test","ext4","/"}};
+    r.perVolume.resize(1);
+    auto root=r.add("/data",none,0,0,Directory|Root,0,0);
+    const auto add=[&](std::string name){return r.add(name,root,0,1,0,0,2);};
+    auto ascii=add("Key light.MKV");
+    auto unicode=add("Key light.mkv");
+    auto broken=add("\xffKEY LIGHT.mkv");
+    auto longer=add(std::string(270,'a')+"Key Light.mkv");
+    auto escaped=add("key*.mkv");
+    Progress p;
+    rankMetadata(r,p,{});
+    auto find=[&](QString text){return ItemModel::collect(r,text,ItemModel::Files,-1).roots;};
+    const std::vector<Id> lights={ascii,unicode,broken,longer};
+    assert(find("kEy LIght")==lights);
+    assert(find("\"KEY LIGHT\"")==lights);
+    assert(find("Key *.MKV")==std::vector<Id>({ascii,unicode,broken,longer,escaped}));
+    assert(find("key\\*")==std::vector<Id>{escaped});
+    assert(find("�key")==std::vector<Id>{broken});
+}
+
 void namesAndScopes(const Inventory &inventory) {
     Progress p;
     p.includeSnapshots=true;
@@ -249,6 +271,7 @@ template<class Predicate> void waitFor(Predicate done) {
 
 void testFilters(const Inventory &drives,void (*preview)(QWidget &)) {
     limits();
+    literalNames();
     totals();
     for (auto day:{QDate(1961,5,1),QDate(2026,3,8),QDate(2026,11,1)}) dateRanges(day);
     auto inventory=drives;

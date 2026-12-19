@@ -46,7 +46,10 @@ void benchmarkSearch() {
     const size_t matches=(folders*1000+12)/13;
     std::cout<<folders*1000<<" files, "<<folders<<" folders\n";
     Progress progress;
+    QElapsedTimer ranking;
+    ranking.start();
     rankMetadata(r,progress,{});
+    std::cout<<"Ranking and tree construction  "<<ranking.elapsed()<<" ms\n";
     ItemFilter advanced=ItemModel::Files;
     advanced.advanced.upper={"4",3};
     advanced.advanced.modified=AdvancedFilters::Since;
@@ -187,6 +190,32 @@ void benchmarkChanges() {
              <<comparison.memory()/1024<<" KiB retained  "<<usage.ru_maxrss<<" KiB peak RSS\n";
 }
 
+// Check both sides of the large-sort boundary against the same ordering
+// used by direct lookups. Include equal sizes, unknowns and all eight bytes.
+static void sizeOrder() {
+    for (int count:{4095,4096,4097,12500}) {
+        Report r;
+        r.volumes={{33,"/fixture","/dev/test","ext4","/"}};
+        r.perVolume.resize(1);
+        const auto root=r.add("/fixture",none,0,0,Directory|Root,0,0);
+        std::vector<Id> expected;
+        for (int i=0;i<count;++i) {
+            const uint64_t sizes[]={0,4096,4096,1ULL<<32,1ULL<<56,unknownSize-1,unknownSize};
+            const auto length=count==4096?42:sizes[i%std::size(sizes)];
+            const auto flags=count!=4096 && i%23==0?Partial:0;
+            expected.push_back(r.add(std::to_string(i),root,0,count==4096?0:(i%11)*4096,flags,0,length));
+        }
+        Progress p;
+        rankMetadata(r,p,{});
+        for (auto metric:{SizeMetric::Allocated,SizeMetric::Apparent}) {
+            std::sort(expected.begin(),expected.end(),[&](Id a,Id b){return r.largerFirst(a,b,metric);});
+            assert((metric==SizeMetric::Allocated?r.order:r.apparentOrder)==expected);
+            assert(std::ranges::equal(r.siblings(r.items.size(),metric),expected));
+        }
+        for (Id i=0;i<r.order.size();++i) assert(r.positions[r.order[i]]==i);
+    }
+}
+
 static void sortDuringFiltering() {
     auto r=synthetic(2,SortTask::threshold+5);
     Progress p;
@@ -269,6 +298,7 @@ static void sortDuringComparison() {
 }
 
 void checkLarge() {
+    sizeOrder();
     sortDuringFiltering();
     sortDuringComparison();
     auto r=synthetic(100,1000);

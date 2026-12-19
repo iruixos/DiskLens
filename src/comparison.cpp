@@ -335,12 +335,15 @@ void Comparison::build(const Report &r,Context context,Pacer &pacer) {
         if (parent==blocked || (parent!=none && uncertain(r.items[parent].flags))) oldToNew[i]=blocked;
     }
     std::array<Id,8> counts{},positive{},negative{},added{},gone{};
+    std::array<bool,2> reuseOrder{};
+    std::vector<std::array<bool,2>> unchanged;
     auto add=[&](Row row,bool count) {
         const auto flags=(row.before==none?0:old[row.before].flags)|(row.now==none?0:r.items[row.now].flags);
         const Id mount=row.now!=none?r.items[row.now].volume:currentMount[old[row.before].volume];
         if (flags&Partial) mounts[volume[mount]].limits.partial=true;
         if (flags&Condensed) mounts[volume[mount]].limits.condensed=true;
         if (flags&(Root|Partial|Duplicate)) return;
+        std::optional<FileType> category;
         for (auto metric:{SizeMetric::Allocated,SizeMetric::Apparent}) {
             if (metric==SizeMetric::Apparent && !apparent) break;
             const unsigned k=index(flags&InSnapshot,!(flags&Directory),metric);
@@ -352,18 +355,22 @@ void Comparison::build(const Report &r,Context context,Pacer &pacer) {
                 g.missingByMount[mount]=true;
                 continue;
             }
+            const bool changed=value.now!=value.before || row.before==none || row.now==none;
             if (count) {
                 ++counts[k];
                 positive[k]+=value.now>value.before;
                 negative[k]+=value.now<value.before;
                 added[k]+=row.before==none;
                 gone[k]+=row.now==none;
-                g.changed+=value.now!=value.before || row.before==none || row.now==none;
+                g.changed+=changed;
+            } else if (!changed && reuseOrder[k%2]) {
+                unchanged[row.before][k%2]=true;
             } else {
                 g.rows.push_back(row);
-                if ((flags&Directory) || (value.before==value.now && row.before!=none && row.now!=none)) continue;
+                if ((flags&Directory) || !changed) continue;
                 auto &part=changesByMount[2*bool(flags&InSnapshot)+(metric==SizeMetric::Apparent)][mount];
-                auto &type=part.types[unsigned(classify(name(r,row)))];
+                if (!category) category=classify(name(r,row));
+                auto &type=part.types[unsigned(*category)];
                 type.before=addLength(type.before,value.before);
                 type.now=addLength(type.now,value.now);
                 if (row.before==none) {
@@ -377,13 +384,19 @@ void Comparison::build(const Report &r,Context context,Pacer &pacer) {
         }
     };
     for (bool count:{true,false}) {
-        for (Id i=0;i<m;++i) {
-            if (!(i&8191)) pacer.indexCheckpoint();
-            if (newToOld[i]!=blocked) add({newToOld[i],i},count);
-        }
         for (Id i=0;i<n;++i) {
             if (!(i&8191)) pacer.indexCheckpoint();
             if (oldToNew[i]==none) add({i,none},count);
+        }
+        if (!count) {
+            // Gone paths were the last users of this map. The two flags
+            // per previous entry fit inside the same working budget.
+            std::vector<Id>().swap(oldToNew);
+            if (reuseOrder[0] || reuseOrder[1]) unchanged.resize(n);
+        }
+        for (Id i=0;i<m;++i) {
+            if (!(i&8191)) pacer.indexCheckpoint();
+            if (newToOld[i]!=blocked) add({newToOld[i],i},count);
         }
         if (!count) break;
         uint64_t needed=memory()+maps+current+changesByMount.size()*mounts.size()*sizeof(FileChanges);
@@ -392,6 +405,9 @@ void Comparison::build(const Report &r,Context context,Pacer &pacer) {
         if (needed>budget) return discard(TooLarge);
         for (auto &parts:changesByMount) parts.resize(mounts.size());
         for (unsigned k=0;k<groups.size();++k) {
+            const auto &order=k%2?r.apparentOrder:r.order;
+            // Keep the direct sort for small groups and unranked reports.
+            if (!order.empty() && counts[k]-groups[k].changed>order.size()/16) reuseOrder[k%2]=true;
             groups[k].rows.reserve(counts[k]);
             groups[k].growing.reserve(positive[k]);
             groups[k].shrinking.reserve(negative[k]);
@@ -404,10 +420,7 @@ void Comparison::build(const Report &r,Context context,Pacer &pacer) {
         partial|=mount.limits.partial;
         condensed|=mount.limits.condensed;
     }
-    // Drop the temporary maps before sorting. Largest movement first,
-    // then zero-byte arrivals/departures, then unchanged rows by size.
-    std::vector<Id>().swap(oldToNew);
-    std::vector<Id>().swap(newToOld);
+    // Largest movement first, then zero-byte arrivals and departures.
     for (unsigned k=0;k<groups.size();++k) {
         auto &g=groups[k];
         auto metric=k%2?SizeMetric::Apparent:SizeMetric::Allocated;
@@ -428,6 +441,20 @@ void Comparison::build(const Report &r,Context context,Pacer &pacer) {
             if (v.now<v.before) g.shrinking.push_back(i);
             if (g.rows[i].before==none) g.added.push_back(i);
             if (g.rows[i].now==none) g.gone.push_back(i);
+        }
+    }
+    // Unchanged rows follow even zero-byte gaps. The scan has already
+    // sorted them by decreasing size and increasing ID for each metric.
+    for (unsigned by=0;by<2;++by) {
+        if (!reuseOrder[by]) continue;
+        const auto metric=by?SizeMetric::Apparent:SizeMetric::Allocated;
+        unsigned steps=0;
+        for (Id id:by?r.apparentOrder:r.order) {
+            if (!(steps++&8191)) pacer.indexCheckpoint();
+            const Id before=newToOld[id];
+            if (before>=blocked || !unchanged[before][by]) continue;
+            const auto &e=r.items[id];
+            groups[index(e.has(InSnapshot),!e.has(Directory),metric)].rows.push_back({before,id});
         }
     }
     state=Ready;
