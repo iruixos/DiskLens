@@ -374,7 +374,7 @@ void ChangeView::populate() {
         net->setText(QString("%1 total   ").arg(choice.history?"Snapshot":"Live")+delta(*totals,model->format));
         theme::tone(net,totals->now==totals->before?"":totals->now>totals->before?"folder":"good");
         net->setToolTip(number(totals->before)+" bytes → "+number(totals->now)+
-                        (driveScope?" bytes across visible drives in both scans.":" bytes across the whole scope."));
+                        (driveScope?" bytes across visible mounts in both scans.":" bytes across the whole scope."));
     } else {
         theme::tone(net,{});
         net->setText("Total unavailable");

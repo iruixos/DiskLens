@@ -783,9 +783,12 @@ void Window::resizeEvent(QResizeEvent *event) {
 }
 
 void Window::updateToolbar() {
-    const auto fraction=driveScope?QString("%1/%2").arg(driveCount-driveScope->hidden.size()).arg(driveCount):QString();
+    const bool byMount=driveScope && driveScope->splitDrive;
+    const auto total=byMount?driveScope->position.size():driveCount;
+    const auto fraction=driveScope?QString("%1/%2").arg(byMount?driveScope->mounts.size():driveScope->visibleDrives)
+                                                   .arg(total):QString();
     const auto compactDrives=driveScope?fraction:QStringLiteral("Drives");
-    driveButton->setText(driveScope?"Drives  "+fraction:compactDrives);
+    driveButton->setText(driveScope?(byMount?"Mounts  ":"Drives  ")+fraction:compactDrives);
     const bool narrowResults=!atHome && !driveButton->isHidden() && width()<960;
     theme::tone(tabs,narrowResults?"compact":"");
     theme::tone(scanButton,narrowResults?"compact":"");
@@ -823,7 +826,7 @@ void Window::updateToolbar() {
         if (crowded()) homeButton->setText({});
         if (crowded()) labels(true);
         if (crowded()) driveButton->setText(fraction);
-        if (crowded() && driveCount>9) driveButton->setText({});
+        if (crowded() && total>9) driveButton->setText({});
     }
     if (atHome) {
         const auto scope=active.target.all()?(external->isChecked()?
@@ -1777,7 +1780,7 @@ void Window::restoreTarget() {
 
 void Window::showScope(const Selection &choice) {
     const bool all=choice.target.all();
-    summary->setTargeted(!all);
+    summary->setTargeted(!all || (driveScope && driveScope->splitDrive));
     external->setVisible(all);
     scopeLabel->setVisible(!atHome && !all);
     scopeLabel->setText(all?QString():scopeName(choice));
@@ -2245,12 +2248,15 @@ void Window::resetControls() {
     external->setEnabled(true);
     detailsButton->setEnabled(report && !atHome);
     driveButton->setEnabled(true);
-    driveButton->setVisible(!atHome && report && driveCount>1 && !report->totalsOnly());
+    const auto mounts=report?report->volumes.size():0;
+    driveButton->setVisible(!atHome && mounts>1 && !report->totalsOnly());
     theme::tone(driveButton,driveScope?"filtered":"");
-    const auto visible=driveScope?driveCount-driveScope->hidden.size():driveCount;
-    const auto visibility=QString("%1 of %2 drives visible").arg(visible).arg(driveCount);
-    driveButton->setAccessibleName("Filter drives in results · "+visibility);
-    driveButton->setToolTip(visibility+"\nChoose which scanned drives appear in all results tabs.");
+    const auto visible=driveScope?driveScope->visibleDrives:driveCount;
+    const auto shownMounts=driveScope?driveScope->mounts.size():mounts;
+    const auto visibility=(driveCount==1?QString("1 drive"):QString("%1 of %2 drives").arg(visible).arg(driveCount))+
+        QString("  ·  %1 of %2 mounts visible").arg(shownMounts).arg(mounts);
+    driveButton->setAccessibleName("Filter drives and mounts in results · "+visibility);
+    driveButton->setToolTip(visibility+"\nChoose which drives and mounts appear in all results tabs.");
     search->setEnabled(bool(report));
     filterButton->setEnabled(report && !report->totalsOnly());
     kind->setEnabled(bool(report));
@@ -2264,7 +2270,6 @@ void Window::resetControls() {
         auto shown=resultStatus;
         if (driveScope) {
             shown=(administrator?"Admin scan  ·  ":"")+visibility;
-            shown+="  ·  "+number(driveScope->mounts.size())+(driveScope->mounts.size()==1?" mount":" mounts");
             if (report->stopped) shown+="  ·  Stopped";
             else if (driveScope->partial || unknown) shown+="  ·  Partial results";
             if (driveScope->condensed) shown+="  ·  Condensed list";
@@ -2382,7 +2387,7 @@ void Window::showDetails() {
     layout->addWidget(title);
     const auto &r=*report;
     QString text=error.isEmpty()?QString():error+"\n\n";
-    if (driveScope) text+="These details cover all scanned drives, including those hidden in the results.\n\n";
+    if (driveScope) text+="These details cover all scanned drives and mounts, including those hidden in the results.\n\n";
     if (administrator) text+="Administrator scan  ·  Read-only. Rescans request authorization. Turn off Admin mode to clear these results.\n";
     else {
         text+="Standard scan  ·  Read-only.";

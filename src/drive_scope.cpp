@@ -32,31 +32,39 @@ void mergeStats(const Report &r,ReportStats &result,const ReportStats &part) {
 }
 }
 
-DriveFilter DriveScope::select(const Report &r,const std::set<std::string> &keys,const DriveScope *previous) {
-    if (keys.empty() || r.volumes.size()<2 || r.volumes.size()!=r.perVolume.size()) return {};
-    const auto groups=groupDrives(r);
+DriveFilter DriveScope::restored(const Report &r) const {
+    std::set<Id> hidden;
+    for (Id i=0;i<r.volumes.size();++i) {
+        const auto &v=r.volumes[i];
+        auto it=omitted.find({v.id,v.path});
+        if (it!=omitted.end() && it->second==MountRef(v)) hidden.insert(i);
+    }
+    return select(r,hidden);
+}
+
+DriveFilter DriveScope::select(const Report &r,const std::set<Id> &hidden) {
+    if (hidden.empty() || hidden.size()>=r.volumes.size() || *hidden.rbegin()>=r.volumes.size() ||
+        r.volumes.size()!=r.perVolume.size() || r.totalsOnly()) return {};
     auto view=std::make_shared<DriveScope>();
-    view->drives=groups.size();
     view->position.resize(r.volumes.size());
-    for (const auto &group:groups) {
-        if (!keys.contains(group.key)) continue;
-        if (previous && !std::all_of(group.mounts.begin(),group.mounts.end(),[&](Id i){
-            const auto &v=r.volumes[i];
-            auto it=previous->omitted.find({v.id,v.path});
-            return it!=previous->omitted.end() && it->second==MountRef(v);
-        })) continue;
-        view->hidden.insert(group.key);
-        for (Id i:group.mounts) {
-            const auto &v=r.volumes[i];
-            view->position[i]=-1;
-            view->omitted.try_emplace(std::pair(v.id,v.path),v);
+    for (Id i:hidden) {
+        const auto &v=r.volumes[i];
+        view->position[i]=-1;
+        view->omitted.try_emplace(std::pair(v.id,v.path),v);
+    }
+    for (const auto &group:groupDrives(r)) {
+        ++view->drives;
+        const size_t visible=std::count_if(group.mounts.begin(),group.mounts.end(),
+                                          [&](Id i){return view->includes(i);});
+        if (visible) {
+            ++view->visibleDrives;
+            view->splitDrive|=visible!=group.mounts.size();
         }
     }
-    if (view->hidden.empty() || view->hidden.size()==groups.size()) return {};
     auto &s=view->summary;
     Space space;
     uint64_t live=0;
-    bool overflow=false;
+    bool overflow=false,measured=false;
     for (Id i=0;i<r.volumes.size();++i) {
         if (!view->includes(i)) continue;
         view->position[i]=int(view->mounts.size());
@@ -67,6 +75,7 @@ DriveFilter DriveScope::select(const Report &r,const std::set<std::string> &keys
         s.counts.skipped+=v.skipped;
         s.counts.bytes+=v.bytes;
         live+=v.liveBytes();
+        measured|=v.hasUsage(r.stopped && r.lastMount==i);
         view->snapshots|=v.snapshotsIncluded || v.snapshotBytes;
         view->condensed|=v.condensed();
         view->limitedDirect|=!r.collectedByMount && v.condensed();
@@ -81,8 +90,11 @@ DriveFilter DriveScope::select(const Report &r,const std::set<std::string> &keys
     }
     view->partial=s.counts.skipped || r.stopped || r.snapshotInfoUnavailable;
     // Timings belong to the whole walk. Leave them in Scan details.
-    if (r.targeted) {
-        s.used=live;
+    // A subvolume has no independent filesystem capacity. As for a
+    // targeted scan, show the live allocation of the visible mounts.
+    if (r.targeted || view->splitDrive) {
+        // An alias or unreadable mount alone is not a measured empty one.
+        if (measured) s.used=live;
         s.partialUsage=view->partial;
     } else if (space.capacity && !overflow) {
         s.used=space.used;

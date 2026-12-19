@@ -22,7 +22,7 @@ DOCUMENTATION = ["README.md", "CHANGELOG.md", "UPDATES.md", "LICENSE", "THIRD_PA
     "snapshots", "targets", "picker", "folder", "mounts", "settings", "settings-dashboard",
     "settings-display", "settings-power", "settings-privacy", "settings-about", "settings-scanning",
     "top20", "helper-setup", "helper-update", "licences", "storage-map", "map-folder", "map-snapshots", "map-compact",
-    "drive-dashboard", "drive-compact", "drive-pool", "drive-picker", "drive-filtered", "file-types", "type-files",
+    "drive-dashboard", "drive-compact", "drive-pool", "drive-picker", "mount-picker", "drive-filtered", "file-types", "type-files",
     "type-snapshots", "type-compact", "rank-overall", "rank-independent",
     "rank-direct", "rank-compact", "filters", "filtered-items", "filters-compact",
     "size-ranking", "size-tree", "sizes-compact", "helper-review", "helper-terminal", "helper-success",

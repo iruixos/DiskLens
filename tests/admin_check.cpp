@@ -758,6 +758,23 @@ void exercise(Window &w,Approval expected,const char *trigger="admin") {
             assert(folder.siblingAtColumn(ItemModel::Type).data()=="Live only");
             assert(w.findChild<QAbstractButton*>("file1")->accessibleName().contains("Largest"));
         }
+        if (expected.external) {
+            // An admin report, including a condensed one, must be filtered
+            // locally. No further helper request, inventory or power lock.
+            const auto calls=authorizations,locks=powerRequests;
+            w.findChild<QPushButton*>("driveFilter")->click();
+            auto d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            assert(d && d->objectName()=="driveFilterDialog");
+            d->findChild<QPushButton*>("showOnlyDrive")->click();
+            assert(items->model()->rowCount()==1 && items->model()->index(0,0).data()=="Protected");
+            d->findChild<QPushButton*>("invertDrives")->click();
+            assert(items->model()->rowCount()==1 && items->model()->index(0,0).data()=="External.txt");
+            assert(!w.findChild<QTabBar*>("mapScope")->isTabEnabled(1));
+            d->findChild<QPushButton*>("showAllDrives")->click();
+            d->accept();
+            assert(items->model()->rowCount()==2 && w.findChild<QWidget*>("summary")->accessibleName()==summary);
+            assert(authorizations==calls && discoveries==before+1 && powerRequests==locks);
+        }
     }
     assert(normal->isEnabled() && external->isEnabled());
 }

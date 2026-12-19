@@ -10,10 +10,10 @@ struct DriveScope;
 // target always refer to that report, even when the visible rows change.
 using DriveFilter=std::shared_ptr<const DriveScope>;
 struct DriveScope {
-    std::set<std::string> hidden;
     std::vector<Id> mounts;
     std::vector<int> position;
-    unsigned drives=0;
+    unsigned drives=0,visibleDrives=0;
+    bool splitDrive=false;
     ScanSummary summary;
     ReportStats stats;
     bool condensed=false,partial=false,snapshots=false,limitedDirect=false,limitedIndependent=false;
@@ -27,8 +27,10 @@ struct DriveScope {
     bool indexedRanking(DirectoryMode mode) const {
         return mode==DirectoryMode::Direct?limitedDirect:mode==DirectoryMode::Independent && limitedIndependent;
     }
-    static DriveFilter select(const Report &,const std::set<std::string> &hidden,
-                              const DriveScope *previous=nullptr);
+    // Indices are local to a single report. Resolve mount identities again
+    // before applying a selection to the next scan.
+    static DriveFilter select(const Report &,const std::set<Id> &hidden);
+    DriveFilter restored(const Report &) const;
 private:
     // A new device can reuse a drive name. Only carry exclusions across
     // rescans when the actual members still match.

@@ -1,4 +1,4 @@
-# DiskLens 1.1.0beta4 licences and source code
+# DiskLens 1.1.0beta5 licences and source code
 
 The Debian 13 build generates Wayland client bindings from the system `wayland-protocols` XML files for `xdg-shell` and `xdg-toplevel-icon-v1`. Their MIT notices are included in `assets/licenses/Libraries.txt` in the source ZIP and in **Settings → About**. Rebuild them with the [portable build dependencies](README.md#verifying-a-complete-local-release).
 
@@ -6,18 +6,18 @@ DiskLens and its optional admin helper are © 2026 iruixos, released under the M
 
 ## Downloads
 
-Get both source archives from the [DiskLens 1.1.0beta4 release](https://github.com/iruixos/DiskLens/releases/tag/beta-1.1.0-4). You can also use [the source file list](docs/source-files.tsv) to download individual components. Each row gives the component name, source version, relative path, byte count, SHA-256 and download URL.
+Get both source archives from the [DiskLens 1.1.0beta5 release](https://github.com/iruixos/DiskLens/releases/tag/beta-1.1.0-5). You can also use [the source file list](docs/source-files.tsv) to download individual components. Each row gives the component name, source version, relative path, byte count, SHA-256 and download URL.
 
 | File | Contents |
 | --- | --- |
-| `DiskLens-1.1.0beta4-source.zip` | Desktop, scanner, helper, update client, packaging scripts, build and test instructions, pinned AppImage launcher and notices |
-| `DiskLens-1.1.0beta4-third-party-sources.tar` | Source packages for the bundled libraries, AppImage runtime sources, build instructions, package inventory and checksums |
+| `DiskLens-1.1.0beta5-source.zip` | Desktop, scanner, helper, update client, packaging scripts, build and test instructions, pinned AppImage launcher and notices |
+| `DiskLens-1.1.0beta5-third-party-sources.tar` | Source packages for the bundled libraries, AppImage runtime sources, build instructions, package inventory and checksums |
 
 You only need the AppImage to run DiskLens. To inspect the third-party sources, verify the downloads against the release’s `SHA256SUMS` and unpack the tar in a fresh directory.
 
 ```sh
-tar -xf DiskLens-1.1.0beta4-third-party-sources.tar
-cd DiskLens-1.1.0beta4-third-party-sources
+tar -xf DiskLens-1.1.0beta5-third-party-sources.tar
+cd DiskLens-1.1.0beta5-third-party-sources
 sha256sum -c SHA256SUMS
 ```
 
@@ -28,7 +28,7 @@ DiskLens uses the shared Qt 6.8.2 libraries and plugins under the [GNU Lesser Ge
 To use your own compatible Qt build, extract a trusted copy of the AppImage in an empty folder. Replace the appropriate shared libraries in `squashfs-root/usr/lib/` and the matching plugins in `squashfs-root/usr/lib/qt6/plugins/`. Run `./squashfs-root/AppRun` as your normal user. You can also compile the native desktop against a different Qt installation using the instructions in the source ZIP. A native build loads the system’s libraries.
 
 ```sh
-./DiskLens-1.1.0beta4-x86_64.AppImage --appimage-extract
+./DiskLens-1.1.0beta5-x86_64.AppImage --appimage-extract
 ls squashfs-root/usr/share/licenses
 cat squashfs-root/usr/share/doc/disklens/PORTABLE-PACKAGES.tsv
 ```

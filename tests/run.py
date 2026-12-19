@@ -208,7 +208,7 @@ def disks(base):
     (storage / "shortcut").symlink_to(base / "Travel")
     (storage / "cycle").symlink_to(storage)
     os.mkfifo(storage / "pipe")
-    for name in ["Storage", "Storage/Movies", "Storage/Movies/Aurora.mkv", "Travel"]:
+    for name in ["Storage", "Storage/Movies", "Storage/Movies/Aurora.mkv", "Travel", "Work", "Studio", "Vault"]:
         os.utime(base / name, (1000000000, 1000000000))
 
 
@@ -217,6 +217,7 @@ def fingerprint(base):
         s = (base / name).lstat()
         return s.st_atime_ns, s.st_mtime_ns, s.st_ctime_ns, s.st_size, s.st_mode
     return [attrs(name) for name in ("Storage", "Storage/Movies", "Storage/Movies/Aurora.mkv", "Travel", "canary",
+                                     "Work", "Studio", "Vault",
                                      "Filters/Films", "Filters/Films/Northern Lights 04.mkv", "Filters/.outtakes",
                                      "Sizes/Virtual machines/Studio.qcow2", "Sizes/Projects", "Sizes/Projects/Notes.md")]
 
@@ -491,7 +492,7 @@ def run(build=BUILD, environment=None):
                      "size-ranking", "size-tree", "sizes-compact", "helper-review", "helper-terminal", "helper-success",
                      "helper-input", "helper-debian", "helper-fedora", "helper-atomic", "helper-restart",
                      "changes-ready", "changes", "changes-compact",
-                     "drive-picker", "drive-filtered", "drive-filtered-compact", "drive-changes",
+                     "drive-picker", "drive-filtered", "drive-filtered-compact", "drive-changes", "mount-picker",
                      "theme-contrast", "theme-ultraviolet", "theme-terminal",
                      "theme-light", "theme-solar", "theme-glacier"]:
             size = int(previews.readline())

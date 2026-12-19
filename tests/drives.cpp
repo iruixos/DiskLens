@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QTabBar>
 #include <QTest>
 #include <QTreeWidget>
@@ -22,6 +23,54 @@ void fixtureRankingSizes(bool);
 void fixtureSubvolumes(const char *,const char *);
 
 namespace {
+void singleDisk() {
+    // Eight mounts on one NVMe. The first Btrfs mount owns the one shared
+    // capacity measurement. The EFI partition has independent capacity.
+    Report r;
+    for (std::string path:{"/boot","/","/srv","/var/tmp","/var/log","/root","/home","/var/cache"}) {
+        const Id i=r.volumes.size();
+        r.volumes.push_back({50+i,path,i?"/dev/nvme0n1p2":"/dev/nvme0n1p1",i?"btrfs":"vfat",
+                             "/@"+path,false,true,i?"Btrfs":"FAT32","nvme0n1"});
+        auto &m=r.perVolume.emplace_back();
+        m.filesystem=i?1:0;
+        m.capacity=i==0?100:i==1?2000:0;
+        m.used=i==0?50:i==1?1500:0;
+        m.visited=true;
+        m.files=i+1;
+        m.bytes=100+i;
+    }
+    r.perVolume[1].skipped=5;
+    r.perVolume[6].snapshotBytes=9;
+    auto scope=DriveScope::select(r,{0,1,2,3,4,5});
+    assert(scope && scope->drives==1 && scope->visibleDrives==1 && scope->splitDrive);
+    assert(!scope->partial && scope->snapshots && scope->summary.counts.files==15);
+    assert(scope->summary.used==106+107-9 && !scope->summary.capacity);
+    auto cards=groupDrives(r,scope.get());
+    assert(cards.size()==1 && cards[0].mounts==std::vector<Id>({6,7}));
+    assert(cards[0].capacity==2000 && cards[0].used==1500 && cards[0].filtered);
+    DriveDashboard dashboard;
+    dashboard.setReport(&r,{},"nvme0n1",scope);
+    auto rows=dashboard.findChild<QTreeWidget*>("driveMounts");
+    assert(rows->topLevelItemCount()==2 && rows->topLevelItem(0)->text(2)=="/home");
+    assert(rows->topLevelItem(0)->text(4)==amount(1500)+" / "+amount(2000));
+    assert(rows->topLevelItem(1)->text(4)=="Shared with /home");
+    auto both=DriveScope::select(r,{1,2,3,4,5,6});
+    assert(!both->snapshots && groupDrives(r,both.get())[0].capacity==2100);
+    r.perVolume[3].alias=true;
+    assert(!DriveScope::select(r,{0,1,2,4,5,6,7})->summary.hasUsage());
+    assert(!DriveScope::select(r,{none}));
+    // A new subvolume can share the old disk, filesystem, path and even ID.
+    // Do not silently hide it. Keep the other exclusions after reordering.
+    std::swap(r.volumes[2],r.volumes[7]);
+    r.volumes[4].root="/@new-log";
+    auto next=scope->restored(r);
+    assert(next && next->mounts==std::vector<Id>({2,4,6}));
+    // If all remaining mounts were hidden, fall back to the full report.
+    r.volumes.resize(2);
+    r.perVolume.resize(2);
+    assert(!scope->restored(r));
+}
+
 void sharedDrives() {
     Report r;
     r.volumes={{1,"/","/dev/sda1","btrfs","/",false,true,"Btrfs","sda"},
@@ -50,7 +99,7 @@ void sharedDrives() {
     Progress p;
     rankMetadata(r,p,{});
     for (auto id:r.live.files) assert(r.items[id].volume==1);
-    auto two=DriveScope::select(r,{"sdb"});
+    auto two=DriveScope::select(r,{1});
     assert(two && two->drives==3 && two->mounts==std::vector<Id>({0,2,3,4}));
     assert(two->summary.counts.files==120 && two->summary.counts.dirs==4 && !two->summary.counts.skipped);
     assert(two->summary.capacity==300 && two->summary.used==210);
@@ -62,9 +111,9 @@ void sharedDrives() {
         for (auto id:leaders.files) assert(r.items[id].volume==4);
         for (auto folder:leaders.direct) assert(r.items[folder.id].volume!=1);
     }
-    auto one=DriveScope::select(r,{"sda","sdc"});
+    auto one=DriveScope::select(r,{0,2,3,4});
     assert(one && one->mounts==std::vector<Id>({1}) && one->summary.counts.skipped==6 && one->partial);
-    assert(!DriveScope::select(r,{"sda","sdb","sdc"}) && !DriveScope::select(r,{}));
+    assert(!DriveScope::select(r,{0,1,2,3,4}) && !DriveScope::select(r,{}));
     auto rows=ItemModel::collect(r,"record",ItemModel::Files,-1,{},two);
     assert(rows.roots.size()==120 && rows.apparentRoots.size()==120);
     assert(ItemModel::collect(r,{},ItemModel::All,1,{},two).roots.empty());
@@ -79,17 +128,21 @@ void sharedDrives() {
     map.load(&r,false,r.items.size()+1);
     assert(map.parent==none && map.rows.size()==4 && map.total==two->summary.counts.bytes);
     r.targeted=true;
-    auto target=DriveScope::select(r,{"sdb"});
+    auto target=DriveScope::select(r,{1});
     assert(!target->summary.capacity && target->summary.used==map.total);
     r.targeted=false;
     // Device names can be reused. Never silently hide a new disk.
     ++r.volumes[1].id;
-    assert(!DriveScope::select(r,two->hidden,two.get()));
+    assert(!two->restored(r));
     r.volumes[2].drive="sdd";
-    auto pool=DriveScope::select(r,{"sda + sdd"});
+    auto oneMember=DriveScope::select(r,{0,1,3,4});
+    const auto shared=groupDrives(r,oneMember.get());
+    assert(shared.size()==1 && shared[0].shared && shared[0].key=="sda + sdd");
+    assert(shared[0].used==70 && shared[0].capacity==100 && shared[0].mounts==std::vector<Id>{2});
+    auto pool=DriveScope::select(r,{0,2});
     assert(pool && !pool->includes(0) && !pool->includes(2) && pool->includes(3));
     r.perVolume[1].filesystem=none;
-    auto incomplete=DriveScope::select(r,{"sdc"});
+    auto incomplete=DriveScope::select(r,{4});
     assert(incomplete->summary.partialUsage && incomplete->summary.capacity==200);
 }
 
@@ -106,7 +159,7 @@ void condensed(Inventory inventory) {
     fixtureRankingSizes(false);
     fixtureSubvolumes("Storage/Historical","Storage/Projects");
     assert(compact.condensed() && compact.collectedByMount);
-    for (auto key:{"sdb","nvme0n1"}) {
+    for (Id key:{1,0}) {
         auto all=DriveScope::select(expected,{key}),some=DriveScope::select(compact,{key});
         assert(some && all && some->mounts.size()==1 && !some->limitedDirect);
         assert(some->stats.fileTypes.scopes==all->stats.fileTypes.scopes);
@@ -136,6 +189,7 @@ void condensed(Inventory inventory) {
 }
 
 void testDrives(const Inventory &drives,void (*preview)(QWidget &)) {
+    singleDisk();
     sharedDrives();
     condensed(drives);
     const auto id=drives.volumes[0].id;
@@ -258,12 +312,116 @@ void testDrives(const Inventory &drives,void (*preview)(QWidget &)) {
     assert(changes->rowCount()==4);
     for (int i=0;i<changes->rowCount();++i) assert(!changes->index(i,0).data(Qt::ToolTipRole).toString().contains("Vault"));
     auto net=label("changeTotal")->toolTip();
-    assert(net.contains("visible drives"));
+    assert(net.contains("visible mounts"));
     preview(w);
     picker=open();
     picker->findChild<QPushButton*>("showAllDrives")->click();
     assert(changes->rowCount()==6 && label("changeTotal")->toolTip()!=net);
     assert(scans==2 && volumes->currentIndex()==2);
     picker->accept();
+
+    // Use only the fixture directories. Give eight subvolumes one drive and
+    // one filesystem. Both snapshots of Changes must use the same selection.
+    inventory.volumes.clear();
+    // The temporary test filesystem can update access times on readdir.
+    // Let the scanner use O_NOATIME just as on a normal relatime mount.
+    for (std::string path:{"Work","Studio","Vault","Backup","Library","Travel","Mount1","Mount2"})
+        inventory.volumes.push_back({id,path,"/dev/nvme0n1p2","btrfs","/@"+path,false,false,"Btrfs","nvme0n1"});
+    tabs->setCurrentIndex(0);
+    w.resize(840,680);
+    run(1);
+    assert(scans==3 && filter->isVisible() && tree->rowCount()==8);
+    auto full=summary->accessibleName();
+    auto card=w.findChild<QAbstractButton*>("driveCard0");
+    if (!card->isChecked()) card->click();
+    auto details=w.findChild<QTreeWidget*>("driveMounts");
+    assert(details->topLevelItemCount()==8);
+    tabs->setCurrentIndex(3);
+    assert(map->model()->rowCount()==8);
+    picker=open();
+    list=picker->findChild<QTreeWidget*>("visibleDrives");
+    auto parent=list->topLevelItem(0);
+    auto only=picker->findChild<QPushButton*>("showOnlyDrive");
+    auto invert=picker->findChild<QPushButton*>("invertDrives");
+    all=picker->findChild<QPushButton*>("showAllDrives");
+    assert(list->topLevelItemCount()==1 && parent->isExpanded() && parent->childCount()==8);
+    assert(!all->isEnabled() && !invert->isEnabled() && !only->isEnabled());
+    assert(!list->horizontalScrollBar()->maximum());
+    QTest::keyClick(list,Qt::Key_Down);
+    QTest::keyClick(list,Qt::Key_Down);
+    assert(list->currentItem()==parent->child(1) && only->isEnabled());
+    only->click();
+    assert(tree->rowCount()==1 && volumes->count()==2 && filter->text().contains("1/8"));
+    assert(parent->checkState(0)==Qt::PartiallyChecked && parent->child(1)->checkState(0)==Qt::Checked);
+    assert(!only->isEnabled() && all->isEnabled() && invert->isEnabled());
+    assert(summary->accessibleName().contains("Live files and folders") && label("typeTotal")->text().contains("3 files"));
+    assert(details->topLevelItemCount()==1 && details->topLevelItem(0)->text(2)=="Studio");
+    assert(!details->topLevelItem(0)->text(4).contains("Work"));
+    assert(label("mapBreadcrumbs")->accessibleName()=="Studio" && map->model()->rowCount()==3);
+    QTest::keyClick(list,Qt::Key_Space);
+    assert(tree->rowCount()==1 && parent->child(1)->checkState(0)==Qt::Checked);
+    invert->click();
+    assert(tree->rowCount()==7 && parent->child(1)->checkState(0)==Qt::Unchecked);
+    assert(label("mapBreadcrumbs")->accessibleName()=="Visible mounts" && map->model()->rowCount()==7);
+    invert->click();
+    assert(tree->rowCount()==1 && parent->child(1)->checkState(0)==Qt::Checked);
+    auto childRect=list->visualItemRect(parent->child(0));
+    QTest::mouseClick(list->viewport(),Qt::LeftButton,{},childRect.center());
+    assert(tree->rowCount()==2 && details->topLevelItemCount()==2 && parent->checkState(0)==Qt::PartiallyChecked);
+    assert(label("status")->text().contains("2 of 8 mounts") && filter->toolTip().contains("2 of 8 mounts"));
+    assert(parent->text(2)=="121.5 GiB shown" && parent->child(2)->text(2)=="312.8 GiB");
+    preview(*picker);
+    // A partial parent toggles to all. Hiding the last full group is rejected.
+    list->setCurrentItem(parent,0);
+    QTest::keyClick(list,Qt::Key_Space);
+    assert(tree->rowCount()==8 && summary->accessibleName()==full && !invert->isEnabled());
+    toggle(0);
+    assert(tree->rowCount()==8 && parent->checkState(0)==Qt::Checked);
+    list->setCurrentItem(parent->child(1));
+    only->click();
+    picker->accept();
+    assert(scans==3 && tree->rowCount()==1);
+    std::reverse(inventory.volumes.begin(),inventory.volumes.end());
+    w.resize(1260,860);
+    run(2);
+    assert(scans==4 && tree->rowCount()==1 && volumes->itemData(1,Qt::UserRole+1).toInt()==6);
+    tabs->setCurrentIndex(5);
+    w.findChild<QTabBar*>("changeKind")->setCurrentIndex(1);
+    assert(changes->rowCount()==2 && label("changeTotal")->toolTip().contains("visible mounts"));
+    for (int i=0;i<changes->rowCount();++i) assert(changes->index(i,0).data(Qt::ToolTipRole).toString().contains("Studio"));
+    picker=open();
+    picker->findChild<QPushButton*>("invertDrives")->click();
+    assert(changes->rowCount()==4);
+    picker->findChild<QPushButton*>("showAllDrives")->click();
+    assert(scans==4 && changes->rowCount()==6 && tree->rowCount()==8);
+    picker->accept();
+    inventory.volumes.resize(1);
+    run(1);
+    assert(filter->isHidden());
+    // A partial drive and a second drive. Invert works on individual
+    // mounts and a parent shortcut includes every child, even if folded.
+    inventory.volumes.push_back({id,"Work","/dev/nvme0n1p2","btrfs","/@Work",false,false,"Btrfs","nvme0n1"});
+    inventory.volumes.push_back({id,"Vault","/dev/sdb1","btrfs","/",true,false,"Btrfs","sdb"});
+    run(1);
+    picker=open();
+    list=picker->findChild<QTreeWidget*>("visibleDrives");
+    parent=list->topLevelItem(0);
+    assert(list->topLevelItemCount()==2 && parent->childCount()==2 && parent->isExpanded());
+    list->setCurrentItem(parent->child(1));
+    QTest::keyClick(list,Qt::Key_Space);
+    assert(tree->rowCount()==2 && parent->checkState(0)==Qt::PartiallyChecked);
+    list->setCurrentItem(parent);
+    QTest::keyClick(list,Qt::Key_Left);
+    assert(!parent->isExpanded() && tree->rowCount()==2);
+    picker->findChild<QPushButton*>("showOnlyDrive")->click();
+    assert(tree->rowCount()==2 && parent->checkState(0)==Qt::Checked && filter->text().contains("1/2"));
+    picker->findChild<QPushButton*>("invertDrives")->click();
+    assert(tree->rowCount()==1 && parent->checkState(0)==Qt::Unchecked && scans==6);
+    picker->accept();
+    // A new member of a hidden group starts visible.
+    inventory.volumes.push_back({id,"Studio","/dev/nvme0n1p2","btrfs","/@Studio",false,false,"Btrfs","nvme0n1"});
+    run(2);
+    assert(scans==7 && tree->rowCount()==2 && volumes->count()==3);
+    assert(volumes->itemData(1,Qt::UserRole+1).toInt()==2 && volumes->itemData(2,Qt::UserRole+1).toInt()==3);
     fixtureChanges(0);
 }

@@ -40,7 +40,7 @@ class TypeView;
 class ChangeView;
 class Comparison;
 class DriveDashboard;
-inline constexpr auto version="1.1.0beta4";
+inline constexpr auto version="1.1.0beta5";
 inline constexpr int packageRevision=1;
 using SystemCall=std::function<QDBusPendingCall(const QDBusMessage &)>;
 class Window : public QWidget {
@@ -128,7 +128,7 @@ class Window : public QWidget {
     void setReady(bool);
     void updateToolbar();
     void chooseDrives();
-    void showDrives(const std::set<std::string> &hidden);
+    void showDrives(const std::set<Id> &hidden);
     int selectedMount() const;
     bool condensedView() const {return driveScope?driveScope->condensed:report && report->condensed();}
     void rememberView(Navigation &,bool sameReport);

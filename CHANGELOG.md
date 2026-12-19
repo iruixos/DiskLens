@@ -1,5 +1,16 @@
 # DiskLens release notes
 
+## 1.1.0beta5
+
+**Focus on one mount after a scan.** Open **Drives** in the results toolbar and expand a drive to see its mounts. The button now appears even on a single drive if the scan includes two or more mounts.
+
+- Highlight a mount such as `/home` and choose **Show only this**. Use **Invert selection** to see everything else or **Show all** to restore the full report.
+- The selection applies to all six results tabs, including both scans in **Changes**. Switching views uses the results already in memory and requires no new administrator approval.
+- When you select part of a drive, the summary shows the live files and folders counted on the visible mounts. Overview counts each shared filesystem’s capacity once.
+- **Rescan** still scans the original target. DiskLens remembers hidden mounts that still match and shows new mounts automatically.
+
+This is a pre-release. The 1.0.0 admin helper remains compatible.
+
 ## 1.1.0beta4
 
 **Follow downloads in the footer.** DiskLens shows the version being downloaded and the percentage beside it. Click the version to open the update window, or close the window and keep using DiskLens.

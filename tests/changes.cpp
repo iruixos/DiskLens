@@ -79,7 +79,7 @@ void matching(Inventory disks) {
     assert(result.path(b,files.rows[5])=="Storage/empty" && files.rows[5].before==none);
     // The devices reversed order. A lost path must follow its old mount,
     // including when the user switches between reduction and all changes.
-    auto work=DriveScope::select(b,{"sdb"}),travel=DriveScope::select(b,{"nvme0n1"});
+    auto work=DriveScope::select(b,{0}),travel=DriveScope::select(b,{1});
     assert(work && travel);
     auto workRows=result.select(b,files,*work),travelRows=result.select(b,files,*travel);
     assert(workRows.changed==6 && workRows.count(Comparison::Reduction)==3);

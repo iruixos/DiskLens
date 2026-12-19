@@ -11,9 +11,9 @@ struct DriveGroup {
     std::string key;
     std::vector<Id> mounts;
     uint64_t used=0, capacity=0;
-    bool shared=false, partial=false, external=false, internal=false;
+    bool shared=false, partial=false, external=false, internal=false, filtered=false;
 };
-std::vector<DriveGroup> groupDrives(const Report &);
+std::vector<DriveGroup> groupDrives(const Report &,const DriveScope *scope=nullptr);
 
 class DriveDashboard final : public QWidget {
     class Card;

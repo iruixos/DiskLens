@@ -57,7 +57,9 @@ void Navigation::remember(const Report &r,QTreeView *tree,const QSet<Id> &branch
     // A single mount opens directly on its contents. Follow that automatic
     // starting level if a rescan adds or removes a drive. A folder the user
     // entered, or an exact return from Admin mode, keeps its original path.
-    mapOverview=!sameReport && (r.volumes.size()==1?mapParent==r.items.size():mapParent==none);
+    const auto visible=driveScope?driveScope->mounts.size():r.volumes.size();
+    const auto first=driveScope?driveScope->mounts.front():0;
+    mapOverview=!sameReport && (visible==1?mapParent==r.items.size()+first:mapParent==none);
     if (mapParent!=none && !mapOverview) mapFolder=bookmark(mapParent);
     if (mapItem!=none) mapSelection=bookmark(mapItem);
 }
@@ -68,7 +70,7 @@ void Navigation::resolve(const Report &r,std::stop_token stop) {
     // A stopped scan may have a small, complete index of partial results.
     // Use its default view rather than applying an interrupted search.
     if (stop.stop_requested()) *this={};
-    if (driveScope) driveScope=DriveScope::select(r,driveScope->hidden,driveScope.get());
+    if (driveScope) driveScope=driveScope->restored(r);
     if (driveScope && volume>=0 && !driveScope->includes(volume)) volume=-1;
     if (!r.includeSnapshots) {
         if (filter.category.history) filter.category={};
