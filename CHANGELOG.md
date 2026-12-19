@@ -1,5 +1,15 @@
 # DiskLens release notes
 
+## 1.1.0beta6
+
+**Five new themes.** Open **Settings → Themes** to preview Atlas, Aurora, Graphite, Sea Glass and The Developer alongside the original seven themes.
+
+- **The Developer** pairs charcoal panels and square controls with an amber highlight. Select **Highlight colour** to try 12 presets or enter a six-digit hex colour. Choose **Use colour**, then **Save settings**. Other themes keep their own colours.
+- **All items** shows allocated and apparent totals for your results. Ctrl-click individual rows or Shift-click a range to see their combined sizes alongside the full results. Press Esc or choose **Clear** to clear the selection.
+- Selecting a folder includes its contents. Selecting a child as well counts it once. Snapshots are measured separately, and shared blocks can repeat.
+
+This is a pre-release. The 1.0.0 admin helper remains compatible.
+
 ## 1.1.0beta5
 
 **Focus on one mount after a scan.** Open **Drives** in the results toolbar and expand a drive to see its mounts. The button now appears even on a single drive if the scan includes two or more mounts.

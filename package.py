@@ -19,17 +19,18 @@ DOCUMENTATION = ["README.md", "CHANGELOG.md", "UPDATES.md", "LICENSE", "THIRD_PA
     "update-versions", "update-downgrade", "update-footer",
     "overview", "tree", "items", "admin-scan", "progress", "progress-paused", "progress-waiting",
     "progress-stopping", "circular", "pyramid", "disk-stack",
-    "snapshots", "targets", "picker", "folder", "mounts", "settings", "settings-dashboard",
+    "snapshots", "targets", "picker", "folder", "mounts", "settings", "settings-themes", "settings-dashboard",
     "settings-display", "settings-power", "settings-privacy", "settings-about", "settings-scanning",
     "top20", "helper-setup", "helper-update", "licences", "storage-map", "map-folder", "map-snapshots", "map-compact",
     "drive-dashboard", "drive-compact", "drive-pool", "drive-picker", "mount-picker", "drive-filtered", "file-types", "type-files",
     "type-snapshots", "type-compact", "rank-overall", "rank-independent",
-    "rank-direct", "rank-compact", "filters", "filtered-items", "filters-compact",
+    "rank-direct", "rank-compact", "filters", "filtered-items", "selected-items", "filters-compact",
     "size-ranking", "size-tree", "sizes-compact", "helper-review", "helper-terminal", "helper-success",
     "helper-input", "helper-debian", "helper-fedora", "helper-atomic", "helper-restart",
     "changes-ready", "changes", "changes-compact",
     "theme-contrast", "theme-ultraviolet", "theme-terminal",
-    "theme-light", "theme-solar", "theme-glacier")), "docs/circular-preview.gif"]
+    "theme-light", "theme-solar", "theme-glacier", "theme-atlas", "theme-aurora", "theme-graphite",
+    "theme-sea-glass", "theme-developer", "developer-highlight")), "docs/circular-preview.gif"]
 COMMON = ["assets/LICENSE-iruixos.txt", "assets/disklens.desktop", "assets/disklens.svg", *DOCUMENTATION]
 
 # Only the packaging tools and direct helper dependencies belong in the

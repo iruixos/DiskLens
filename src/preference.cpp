@@ -33,7 +33,13 @@ constexpr std::string_view uiPrefix="DiskLens.ui.v1=";
 constexpr auto uiEnd=scanEnd+uiPrefix.size()+std::string_view("100,05,0,0,A,1,0,1,1,0,1\n").size();
 constexpr std::string_view themePrefix="DiskLens.theme.v1=";
 constexpr auto themeEnd=uiEnd+themePrefix.size()+2; // one digit and a newline
-static_assert(int(Theme::Count)<=10);
+// Keep the original length and offsets, even when returning to a legacy
+// theme. Earlier builds leave an unrecognised record untouched.
+constexpr std::string_view extended="DL.theme.2=";
+constexpr std::string_view themeKeys="0123456AUGSD";
+constexpr std::string_view hex="0123456789abcdef";
+static_assert(extended.size()+std::string_view("D,ffc440\n").size()==themeEnd-uiEnd);
+static_assert(themeKeys.size()==size_t(Theme::Count));
 constexpr std::string_view precisions="A012";
 
 struct Record {
@@ -50,6 +56,7 @@ bool privateFile(const struct stat &s) {
 
 bool valid(const Settings &v) {
     return size_t(v.indicator)<indicators.size() && v.theme>=Theme::Dark && v.theme<Theme::Count &&
+        v.highlight<=0xffffff &&
         size_t(v.profile.mode)<modes.size() && v.profile.custom.valid() &&
         std::ranges::find(Settings::scales,v.scale)!=Settings::scales.end() &&
         std::ranges::find(Settings::limits,v.rankCount)!=Settings::limits.end() &&
@@ -73,8 +80,16 @@ std::string encode(const Settings &v,size_t length) {
         }
         record+='\n';
     }
-    if (length==themeEnd)
-        record+=std::string(themePrefix)+char('0'+int(v.theme))+'\n';
+    if (length==themeEnd) {
+        const char key=themeKeys[size_t(v.theme)];
+        if (v.theme<=Theme::Light && v.highlight==defaultHighlight)
+            record+=std::string(themePrefix)+key+'\n';
+        else {
+            record+=std::string(extended)+key+',';
+            for (int shift=20;shift>=0;shift-=4) record+=hex[(v.highlight>>shift)&15];
+            record+='\n';
+        }
+    }
     return record;
 }
 
@@ -111,7 +126,24 @@ std::optional<Record> readChoice(int fd) {
         v.protectShutdown=ui[19]=='1';
         v.hideFolders=ui[21]=='1';
         v.remember=ui[23]=='1';
-        if (raw.size()==themeEnd) v.theme=Theme(raw[themeEnd-2]-'0');
+        if (raw.size()==themeEnd) {
+            const auto extra=raw.substr(uiEnd);
+            if (extra.starts_with(extended)) {
+                const auto index=themeKeys.find(extra[extended.size()]);
+                if (index==themeKeys.npos) return {};
+                v.theme=Theme(index);
+                v.highlight=0;
+                for (char digit:extra.substr(extended.size()+2,6)) {
+                    const auto nibble=hex.find(digit);
+                    if (nibble==hex.npos) return {};
+                    v.highlight=v.highlight*16+unsigned(nibble);
+                }
+            } else {
+                const char key=raw[themeEnd-2];
+                if (key<'0' || key>'6') return {};
+                v.theme=Theme(key-'0');
+            }
+        }
         if (!v.remember) {
             v=Settings{};
             v.remember=false;
@@ -195,6 +227,7 @@ bool Preferences::save(const Settings &before,const Settings &after,bool explici
             if (explicitAnimation || before.indicator!=after.indicator) stored.indicator=after.indicator;
             if (before.profile!=after.profile) stored.profile=after.profile;
             if (before.theme!=after.theme) stored.theme=after.theme;
+            if (before.highlight!=after.highlight) stored.highlight=after.highlight;
             if (before.rankCount!=after.rankCount) stored.rankCount=after.rankCount;
             if (before.landingTab!=after.landingTab) stored.landingTab=after.landingTab;
             if (before.sizes!=after.sizes) stored.sizes=after.sizes;
@@ -211,7 +244,7 @@ bool Preferences::save(const Settings &before,const Settings &after,bool explici
     Settings legacy;
     legacy.indicator=stored.indicator;
     legacy.profile=stored.profile;
-    if (stored.theme!=Theme::Dark) length=themeEnd;
+    if (stored.theme!=Theme::Dark || stored.highlight!=defaultHighlight) length=themeEnd;
     else if (stored!=legacy) length=std::max(length,uiEnd);
     else if (stored.profile!=ScanProfile{}) length=std::max(length,scanEnd);
     const auto old=encode(current->values,current->length);

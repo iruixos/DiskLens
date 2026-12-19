@@ -4,8 +4,10 @@
 #include <QPainter>
 #include <QPalette>
 #include <QProxyStyle>
+#include <QRegularExpression>
 #include <QStyleOption>
 #include <QWidget>
+#include <cmath>
 
 namespace lens {
 namespace {
@@ -72,11 +74,81 @@ const Palette palettes[]={
         "#12603d","#923804","#a3192a","#775000",
         "#937789",
         {"#be185b","#bc4a0d","#6746be","#9c6200","#087465","#255daf","#9b359c","#24753a","#b43237","#007896","#596a0c","#6e6070"},
-        {"#fabedb","#c8b5ed","#ffdaad","#a9cefa","#eea9a6","#a5e1d8"}}
+        {"#fabedb","#c8b5ed","#ffdaad","#a9cefa","#eea9a6","#a5e1d8"}},
+    {"Atlas",
+        "#f6f2e6","#fffdf6","#ede7d7","#d8d0b9","#c7bfa7","#d8e6d5",
+        "#192e29","#344b42","#465b52",
+        "#0c5149","#176353","#a0411b",
+        "#004f4b","#92401e","#215736","#65437e",
+        "#12603c","#824205","#9f2737","#734010",
+        "#897c68",
+        {"#006c5e","#ac4828","#5853a0","#905f00","#28734c","#285e94","#993364","#546823","#a42e35","#006685","#76620a","#62675f"},
+        {"#abd6bd","#f6bd9d","#b1cada","#ead793","#c6bcda","#cddba3"}},
+    {"Aurora",
+        "#07111f","#101e31","#1a2e44","#273e55","#36516b","#144c53",
+        "#f2fffd","#c9e4ec","#abcbd5",
+        "#42f1a6","#55e2e9","#c195ff",
+        "#91f6ce","#a5dffd","#b7ecd7","#e4c8ff",
+        "#98f1b1","#ffc283","#ffa1a7","#ffdb84",
+        "#698e9f",
+        {"#48edb7","#8ecafa","#b08df5","#ffcb81","#9ae4e1","#63d4ff","#eb90d0","#a3e479","#fc929d","#78dae4","#d6df91","#a3bdd8"},
+        {"#0e6757","#333368","#615089","#114262","#265f84","#4f2c59"}},
+    {"Graphite",
+        "#101113","#1a1c1f","#27292d","#393b3f","#55585e","#393e29",
+        "#fafbf9","#d4d8d9","#bbc0c7",
+        "#d4f84c","#e7fa6e","#ffee95",
+        "#e4f693","#ccd6e7","#faf3b5","#d5c6ff",
+        "#99e7b9","#ffc787","#ff9598","#ffea76",
+        "#93999e",
+        {"#e2f958","#a2c2f7","#efb592","#99d9c4","#d4b3f0","#f7d993","#ccbef9","#98e8b7","#f99baf","#70d6f8","#e3d490","#a8b4c0"},
+        {"#565f32","#293b65","#6b5041","#55325a","#24605a","#3d4144"}},
+    {"Sea Glass",
+        "#f1fafc","#fcffff","#e3f2f6","#c1dce5","#accfd7","#c8e9ef",
+        "#102b3d","#20465b","#375568",
+        "#006474","#006092","#3545a0",
+        "#005878","#214b98","#006051","#533782",
+        "#06603c","#853d06","#a01b3c","#754108",
+        "#658691",
+        {"#007983","#32579d","#7841b4","#99520c","#0a7146","#40669a","#9a3073","#447523","#a32944","#006895","#72641b","#5e7079"},
+        {"#96e0d0","#b4c8f5","#d2e8a5","#9cdbf0","#e2c0f1","#bceee9"}},
+    {"The Developer",
+        "#1c1e22","#262b35","#2f3440","#414957","#505a69","#3a414f",
+        "#f2f4f8","#d0d7e1","#b1bfce",
+        "#ffc440","#ffc440","#ffc440",
+        "#ffc440","#ffc440","#ffc440","#cac6ff",
+        "#57e8ae","#ffb481","#ff979e","#ffde84",
+        "#8394a9",
+        {"#ffc440","#69bcff","#ab94ff","#57e8ae","#ff966e","#35d4ee","#ff8ba1","#aada85","#ffab7b","#57d5c4","#bac4ef","#a3b4cb"},
+        {"#654c22","#283868","#285c48","#503264","#195669","#662e3c"}}
 };
 static_assert(std::size(palettes)==size_t(Theme::Count));
 Palette active=palettes[0];
 Theme selected=Theme::Count;
+unsigned currentHighlight=defaultHighlight;
+
+// Keep the chosen RGB for the swatch. Raise its lightness only as much
+// as needed for text on the different dark surfaces, including map tiles.
+QColor readableTint(QColor sample,double minimumLuminance) {
+    auto linear=[](double v){return v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);};
+    for (int i=0;i<=100;++i) {
+        const auto tint=theme::mix(sample,Qt::white,i/100.);
+        if (.2126*linear(tint.redF())+.7152*linear(tint.greenF())+.0722*linear(tint.blueF())>=minimumLuminance)
+            return tint;
+    }
+    return Qt::white;
+}
+
+Palette developerPalette(unsigned highlight) {
+    auto result=palettes[int(Theme::Developer)];
+    const auto sample=QColor::fromRgb(highlight);
+    result.accent=result.middle=result.end=readableTint(sample,.24);
+    result.link=result.drive=result.folder=readableTint(sample,.46);
+    result.selection=theme::mix(result.panel,result.accent,.10);
+    // Keep the six map fills distinct even when the custom accent matches
+    // another tile. Selection, text and border colours carry the highlight.
+    return result;
+}
+Palette developerColors=developerPalette(defaultHighlight);
 
 // Keep native checkbox semantics and let Qt lay out the indicator. The tick
 // and partial state must be legible on light backgrounds too.
@@ -98,7 +170,7 @@ public:
         auto ink=enabled?colors.link:colors.muted;
         p->setPen(QPen(checked?ink:enabled?colors.muted:colors.control,1.4));
         p->setBrush(checked?ink:colors.page);
-        p->drawRoundedRect(QRectF(1,1,14,14),3,3);
+        p->drawRoundedRect(QRectF(1,1,14,14),theme::radius(3),theme::radius(3));
         p->setPen(QPen(colors.page,2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
         if (opt->state & State_NoChange) p->drawLine(4,8,12,8);
         else if (checked) p->drawPolyline(QPolygonF{{4,8},{7,11},{12,5}});
@@ -111,6 +183,7 @@ const Palette &colors=active;
 
 namespace theme {
 const Palette &palette(Theme id) {
+    if (id==Theme::Developer) return developerColors;
     return palettes[id>=Theme::Dark && id<Theme::Count?int(id):0];
 }
 Theme current() {return selected;}
@@ -128,8 +201,14 @@ void tone(QWidget *widget,const QString &name) {
     widget->update();
 }
 
-void apply(Theme id) {
-    if (id<Theme::Dark || id>=Theme::Count || selected==id) return;
+void apply(Theme id,unsigned highlight) {
+    if (id<Theme::Dark || id>=Theme::Count || highlight>0xffffff) return;
+    const bool newTint=highlight!=currentHighlight;
+    if (newTint) {
+        currentHighlight=highlight;
+        developerColors=developerPalette(highlight);
+    }
+    if (selected==id && !(newTint && id==Theme::Developer)) return;
     if (selected==Theme::Count) QApplication::setStyle(new ThemeStyle);
     selected=id;
     active=palette(id);
@@ -245,6 +324,12 @@ void apply(Theme id) {
     QPushButton#clearFilters { font-size:13px; padding:3px 10px; }
     QLabel#matches { color:@secondary; font-size:13px; font-weight:600; padding-right:10px; border-right:1px solid palette(mid); }
     QLabel#indexedOnly { color:@focus; font-size:13px; font-weight:600; }
+    QFrame#itemTotals { background:palette(alternate-base); border:1px solid @line; border-radius:8px; }
+    QFrame#totalsDivider { background:@control; }
+    QLabel#resultTotal, QLabel#selectionTotal { font-size:13px; font-weight:600; }
+    QLabel#selectionTotal { color:@muted; font-weight:400; }
+    QLabel#selectionTotal[tone="active"] { color:palette(link); font-weight:600; }
+    QPushButton#clearSelection { padding:3px 10px; font-size:13px; }
     QLabel#filterLabel { color:@secondary; font-size:13px; font-weight:600; padding-top:3px; }
     QLabel#filterNote { color:@muted; font-size:13px; }
     QPushButton#overOne, QPushButton#overTen, QPushButton#lastMonth { color:palette(link); padding:6px 10px; }
@@ -354,11 +439,43 @@ void apply(Theme id) {
     QLabel#mapNote[tone="warning"], QLabel#typeNote[tone="warning"], QLabel#filterNote[tone="warning"] { color:@focus; }
     QLabel#changeTotal[tone="folder"] { color:@folder; }
     )");
+    if (developer()) {
+        // Keep the same box dimensions and hit targets when previewing.
+        css.replace(QRegularExpression(R"(border(?:-(?:top|bottom)-(?:left|right))?-radius:\s*\d+px)"),
+                    "border-radius:0px");
+        css+=QStringLiteral(R"(
+        QFrame#card, QFrame#mapSide, QFrame#helperNotice {
+            border:3px solid #141619; border-right-width:5px; border-bottom-width:5px;
+        }
+        QFrame#settingsRail { background:#141619; border-right:3px solid #101215; }
+        QFrame#settingsFooter { background:palette(alternate-base); border-top:3px solid #141619; }
+        QListWidget#settingsSections::item { color:@secondary; font-weight:600; }
+        QListWidget#settingsSections::item:selected { background:palette(button); color:palette(link); border-color:palette(link); }
+        QLabel#heading, QLabel#settingsTitle, QLabel#readyTitle, QLabel#profileCaption { font-weight:700; }
+        QTabBar#tabs { background:palette(alternate-base); }
+        QTabBar#tabs::tab { background:palette(alternate-base); border:2px solid transparent; padding:10px 3px; }
+        QTabBar#tabs[tone="compact"]::tab { padding:10px 2px; }
+        QTabBar#tabs::tab:hover { background:palette(button); }
+        QTabBar#tabs::tab:selected { color:#121416; background:@brand; border:2px solid #101215; }
+        QTabBar#tabs::tab:focus { text-decoration:underline; }
+        QTreeView, QHeaderView::section, QPlainTextEdit { border-color:#131519; }
+        QTreeView, QPlainTextEdit { border-width:3px; }
+        QTreeView:focus, QPlainTextEdit:focus { border-color:palette(link); }
+        QPushButton { background:palette(alternate-base); border-color:@control; font-weight:600; }
+        QPushButton:hover { border-color:palette(link); }
+        QPushButton:pressed { background:palette(highlight); }
+        QPushButton:focus, QLineEdit:focus, QComboBox:focus { border-color:palette(link); }
+        QPushButton#highlightApply { background:@brand; color:palette(window); border-color:#141619; }
+        QPushButton#highlightApply:focus { border-color:palette(text); }
+        QPushButton#highlightApply:disabled { background:palette(button); color:@muted; }
+        QLineEdit, QComboBox { background:#191c21; }
+        )");
+    }
     const auto gradient=QStringLiteral("qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %1,stop:0.5 %2,stop:1 %3)");
     auto tint=[&](QColor c,double fraction){return mix(colors.panel,c,fraction).name();};
     css.replace("@brand",gradient.arg(colors.accent.name(),colors.middle.name(),colors.end.name()))
        .replace("@bright",gradient.arg(colors.link.name(),colors.drive.name(),colors.folder.name()))
-       .replace("@arrow",id==Theme::Light?"chevron-light":"chevron")
+       .replace("@arrow",light(id)?"chevron-light":"chevron")
        .replace("@focus",colors.warning.name()).replace("@good",colors.good.name())
        .replace("@error",colors.error.name()).replace("@gold",colors.gold.name())
        .replace("@muted",colors.muted.name()).replace("@secondary",colors.secondary.name())

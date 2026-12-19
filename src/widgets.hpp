@@ -13,9 +13,10 @@
 #include <optional>
 
 class QLabel;
+class QItemSelection;
 
 namespace lens {
-enum class Symbol { Folder, File, Disk, Warning, Shield, Admin, Scan, Stop, Search, Filter, Chevron, Info, Layers, Settings, Gauge, Home, Back, Power, Display, Map, Types, Changes };
+enum class Symbol { Folder, File, Disk, Warning, Shield, Admin, Scan, Stop, Search, Filter, Chevron, Info, Layers, Settings, Gauge, Home, Back, Power, Display, Map, Types, Changes, Themes };
 QIcon icon(Symbol mark,Tint color);
 void paintSymbol(QPainter &p,Symbol mark,QColor color,int x,int y,int size);
 QLabel *picture(QIcon image,int size);
@@ -113,8 +114,23 @@ struct ItemFilter {
         kind(kind),category(category),advanced(std::move(advanced)){}
 };
 std::optional<ItemFilter> editFilters(QWidget *parent,const Report &report,const ItemFilter &current);
+// The file and folder counts describe the supplied rows. Sizes include the
+// contents of each independent folder, even when the folder is collapsed.
+struct ItemTotals {
+    uint64_t allocated=0,apparent=0;
+    size_t files=0,folders=0,covered=0,duplicates=0,missingBlocks=0,missingLengths=0;
+    bool partial=false,snapshots=false;
+    size_t count() const {return files+folders;}
+    size_t independent() const {return count()-covered-duplicates;}
+    void add(const Entry &entry,bool inside=false);
+    static ItemTotals measure(const Report &r,std::span<const Id> ids,std::stop_token stop={});
+    QString summary(SizeFormat format,bool selection,bool compact=false) const;
+    QString breakdown() const;
+    QString details(bool selection) const;
+};
 struct ItemRows {
     DriveFilter driveScope;
+    ItemTotals totals;
     std::vector<Id> roots,directories,apparentRoots,apparentDirectories;
     std::vector<bool> inResult;
     int kind=0,volume=-1;
@@ -134,6 +150,8 @@ public:
     ItemRows setReport(const Report *r,ItemRows rows,bool reverse,SizeMetric by=SizeMetric::Allocated);
     static ItemRows collect(const Report &r,const QString &name,ItemFilter filter,int volume,
                             std::stop_token stop={},DriveFilter scope={});
+    const ItemTotals &totals() const {return result.totals;}
+    ItemTotals selectedTotals(const QItemSelection &selection) const;
     void apply(ItemRows rows);
     QModelIndex forNode(Id node,int column=0) const override;
     void filter(const QString &name,ItemFilter filter,int volume);

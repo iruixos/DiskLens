@@ -28,7 +28,10 @@ extern const Palette &colors;
 namespace theme {
 const Palette &palette(Theme id);
 Theme current();
-void apply(Theme id=Theme::Dark);
+void apply(Theme id=Theme::Dark,unsigned highlight=defaultHighlight);
+inline bool light(Theme id) {return id==Theme::Light || id==Theme::Atlas || id==Theme::SeaGlass;}
+inline bool developer() {return current()==Theme::Developer;}
+inline qreal radius(qreal value) {return developer()?0:value;}
 inline QColor track() {return current()==Theme::Contrast?colors.raised:colors.border;}
 void tone(QWidget *widget,const QString &name);
 QColor mix(QColor a,QColor b,double fraction);

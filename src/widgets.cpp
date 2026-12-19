@@ -21,6 +21,11 @@ void glyph(QPainter &p,Symbol mark,QColor color) {
     p.setPen(QPen(color,1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
     QPainterPath path;
     switch(mark) {
+    case Symbol::Themes:
+        p.drawRoundedRect(QRectF(3,3,7,18),theme::radius(1),theme::radius(1));
+        path.moveTo(10,8);path.lineTo(14,4);path.lineTo(19,9);path.lineTo(10,18);
+        path.moveTo(15,14);path.lineTo(21,14);path.lineTo(21,21);path.lineTo(7,21);
+        p.drawPoint(6.5,17.5);break;
     case Symbol::Changes:
         path.moveTo(3,9);path.lineTo(7.5,4);path.lineTo(12,9);
         path.moveTo(7.5,4);path.lineTo(7.5,20);
@@ -32,7 +37,7 @@ void glyph(QPainter &p,Symbol mark,QColor color) {
         p.drawArc(QRectF(4,4,16,16),-29*16,-60*16);
         p.drawArc(QRectF(4,4,16,16),-103*16,-153*16);return;
     case Symbol::Map:
-        p.drawRoundedRect(QRectF(2.5,3.5,19,17),2,2);
+        p.drawRoundedRect(QRectF(2.5,3.5,19,17),theme::radius(2),theme::radius(2));
         p.drawLine(QPointF(13,4),QPointF(13,20));
         p.drawLine(QPointF(13,12),QPointF(21,12));return;
     case Symbol::Home:
@@ -44,7 +49,7 @@ void glyph(QPainter &p,Symbol mark,QColor color) {
         p.drawArc(QRectF(3,3,18,18),124*16,292*16);
         p.drawLine(12,2,12,12);return;
     case Symbol::Display:
-        p.drawRoundedRect(QRectF(2,4,20,13),2,2);
+        p.drawRoundedRect(QRectF(2,4,20,13),theme::radius(2),theme::radius(2));
         p.drawLine(12,17,12,21);p.drawLine(8,21,16,21);return;
     case Symbol::Back:
         path.moveTo(10,5);path.lineTo(3,12);path.lineTo(10,19);
@@ -102,7 +107,7 @@ void glyph(QPainter &p,Symbol mark,QColor color) {
         path.moveTo(4,4);path.lineTo(4,10);path.lineTo(10,10);
         path.moveTo(4,10);path.lineTo(5,8);break;
     case Symbol::Stop:
-        p.setBrush(color);p.drawRoundedRect(QRectF(6,6,12,12),2,2);return;
+        p.setBrush(color);p.drawRoundedRect(QRectF(6,6,12,12),theme::radius(2),theme::radius(2));return;
     case Symbol::Chevron:
         path.moveTo(9,6);path.lineTo(15,12);path.lineTo(9,18);break;
     case Symbol::Search:
@@ -140,9 +145,10 @@ public:
         p.end();
         return pix;
     }
-    void paint(QPainter *p,const QRect &area,QIcon::Mode mode,QIcon::State) override {
+    void paint(QPainter *p,const QRect &area,QIcon::Mode mode,QIcon::State state) override {
         const int side=qMin(area.width(),area.height());
-        paintSymbol(*p,mark,mode==QIcon::Disabled?colors.muted:colors.*tint,
+        const bool selectedTab=theme::developer() && state==QIcon::On && mark!=Symbol::Shield;
+        paintSymbol(*p,mark,mode==QIcon::Disabled?colors.muted:selectedTab?colors.page:colors.*tint,
                     area.left()+(area.width()-side)/2,area.top()+(area.height()-side)/2,side);
     }
 };
@@ -303,8 +309,15 @@ void Summary::set(const ScanSummary &value) {
 }
 void Summary::paintEvent(QPaintEvent *) {
     QPainter p(this); p.setRenderHint(QPainter::Antialiasing);
-    p.setBrush(colors.panel);p.setPen(colors.border);
-    p.drawRoundedRect(rect().adjusted(0,0,-1,-1),14,14);
+    if (theme::developer()) {
+        const auto card=rect().adjusted(0,0,-4,-4);
+        p.fillRect(card.translated(4,4),QColor("#101215"));
+        p.fillRect(card,QColor("#141619"));
+        p.fillRect(card.adjusted(3,3,-3,-3),colors.panel);
+    } else {
+        p.setBrush(colors.panel);p.setPen(colors.border);
+        p.drawRoundedRect(rect().adjusted(0,0,-1,-1),14,14);
+    }
     const auto &totals=values.counts;
     const struct {QString label,value;Symbol icon;QColor color;} cells[]={
         {values.partialUsage?"Space used · Partial":"Space used",values.hasUsage()?amount(values.used,format):QStringLiteral("—"),Symbol::Disk,values.partialUsage?colors.warning:colors.drive},
@@ -322,7 +335,7 @@ void Summary::paintEvent(QPaintEvent *) {
         if(i) {p.setPen(colors.line);p.drawLine(x,21,x,height()-21);}
         auto &c=cells[i];
         auto base=c.color; base.setAlpha(24);
-        p.setPen(Qt::NoPen);p.setBrush(base);p.drawRoundedRect(QRect(x+offset,(height()-side)/2,side,side),11,11);
+        p.setPen(Qt::NoPen);p.setBrush(base);p.drawRoundedRect(QRect(x+offset,(height()-side)/2,side,side),theme::radius(11),theme::radius(11));
         paintSymbol(p,c.icon,c.color,x+offset+(side-23)/2,36,23);
         const int start=x+offset+side+(compact?10:14);
         const int available=end-start-10;
@@ -397,7 +410,7 @@ void Rank::paintEvent(QPaintEvent *) {
     bool hover=underMouse()||hasFocus();
     if (hover) {
         QColor bg=accent;bg.setAlpha(16);p.setBrush(bg);p.setPen(hasFocus()?accent:QColor(Qt::transparent));
-        p.drawRoundedRect(rect().adjusted(0,2,-1,-2),8,8);
+        p.drawRoundedRect(rect().adjusted(0,2,-1,-2),theme::radius(8),theme::radius(8));
     }
     p.setPen(colors.muted);p.setFont(face(13,QFont::Medium));p.drawText(2,mid-18,23,28,Qt::AlignCenter,QString::number(rank));
     p.setFont(face(14,QFont::DemiBold));p.setPen(colors.ink);
@@ -420,7 +433,7 @@ void Rank::paintEvent(QPaintEvent *) {
     const auto driveInk=colors.*driveTintRole;
     QColor tint=driveInk;tint.setAlpha(26);
     p.setPen(Qt::NoPen);p.setBrush(tint);
-    p.drawRoundedRect(QRect(34,mid-3,tag,18),5,5);
+    p.drawRoundedRect(QRect(34,mid-3,tag,18),theme::radius(5),theme::radius(5));
     p.setPen(driveInk);
     p.drawText(34,mid-3,tag,18,Qt::AlignCenter,disk);
     p.setFont(face(12));p.setPen(colors.muted);
@@ -428,13 +441,13 @@ void Rank::paintEvent(QPaintEvent *) {
         p.fontMetrics().elidedText((partial?"Partial  ·  ":"")+location,Qt::ElideMiddle,w-tag-23));
     if (hover) paintSymbol(p,Symbol::Chevron,colors.muted,width()-21,mid-1,14);
     const int barY=std::min(mid+20,height()-7);
-    p.setPen(Qt::NoPen);p.setBrush(theme::track());p.drawRoundedRect(QRectF(34,barY,w,4),2,2);
+    p.setPen(Qt::NoPen);p.setBrush(theme::track());p.drawRoundedRect(QRectF(34,barY,w,4),theme::radius(2),theme::radius(2));
     if (ratio>0) {
         const auto length=std::max(4.,w*ratio);
         QLinearGradient g(34,0,34+length,0);
         g.setColorAt(0,folder?colors.end:colors.accent);
         g.setColorAt(1,accent);
-        p.setBrush(g);p.drawRoundedRect(QRectF(34,barY,length,4),2,2);
+        p.setBrush(g);p.drawRoundedRect(QRectF(34,barY,length,4),theme::radius(2),theme::radius(2));
     }
 }
 

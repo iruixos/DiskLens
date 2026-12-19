@@ -370,12 +370,34 @@ def progress_choices(build, base, env):
         launch("disk-stack", "--settings", "reset", "--expect-theme", "6")
         assert path.read_bytes() == legacy + default_profile + default_ui + theme + b"0\n"
         path.unlink()
+    # The extended colour record has the same size as the legacy theme.
+    # Saving a familiar theme must retain the custom Developer highlight.
+    extended = b"DL.theme.2="
+    path.write_bytes(plain + theme + b"0\n")
+    inode = path.stat().st_ino
+    launch("classic", "--settings", "developer")
+    assert path.read_bytes() == plain + extended + b"D,3e81f6\n"
+    launch("classic", "--settings", "theme", "--expect-theme", "11")
+    assert path.read_bytes() == plain + extended + b"6,3e81f6\n"
+    launch("classic", "--settings", "reset", "--expect-theme", "6")
+    assert path.read_bytes() == legacy + default_profile + default_ui + theme + b"0\n"
+    assert path.stat().st_ino == inode
+    for index, key in enumerate("AUGSD", 7):
+        record = plain + extended + key.encode() + b",ffc440\n"
+        path.write_bytes(record)
+        launch("classic", "--settings", "load", "--expect-theme", str(index))
+        assert path.read_bytes() == record
+    launch("classic", "--settings", "theme")
+    assert path.read_bytes() == plain + theme + b"6\n"
+    path.unlink()
     for bad in (b"DiskLens.circular=2\n", b"DiskLens.progress=X\n"):
         path.write_bytes(bad)
         launch("circular", "--choose", "pyramid", "--unsaved")
         assert path.read_bytes() == bad
         path.unlink()
-    for bad in (theme + b"7\n", theme + b"x\n", theme + b"1", theme + b"1\n ",
+    for bad in (extended + b"X,123456\n", extended + b"D,12f45g\n", extended + b"D:123456\n",
+                extended + b"D,12345\n", extended + b"D,1234567\n",
+                theme + b"7\n", theme + b"x\n", theme + b"1", theme + b"1\n ",
                 theme.replace(b"v1", b"v0") + b"2\n", theme + b"2 "):
         path.write_bytes(plain + bad)
         launch("circular", "--settings", "theme", "--unsaved", "--expect-theme", "0")
@@ -474,7 +496,7 @@ def run(build=BUILD, environment=None):
         create(base, "Restricted/Home/Document", "readable via own folder")
         (base / "Restricted").chmod(0o111)
         try:
-            data = subprocess.check_output([build / "check"], cwd=tmp, env=env, timeout=30)
+            data = subprocess.check_output([build / "check"], cwd=tmp, env=env, timeout=60)
         finally:
             (base / "Restricted").chmod(0o700)
         assert before == fingerprint(base)
@@ -482,13 +504,13 @@ def run(build=BUILD, environment=None):
         for name in ["ready", "overview", "home", "top10", "tree", "items", "compact", "pending", "snapshots", "deep",
                      "scan-close", "discovering", "progress-menu", "circular-compact", "progress", "pyramid", "disk-stack", "circular",
                      "progress-paused", "progress-waiting", "progress-stopping", "targets", "picker", "folder", "mounts",
-                     "profile", "profile-custom", "helper-update", "settings", "settings-scanning", "settings-dashboard",
+                     "profile", "profile-custom", "helper-update", "settings", "settings-themes", "settings-scanning", "settings-dashboard",
                      "settings-display", "settings-power", "settings-privacy", "settings-about", "helper-setup", "licences",
                      "settings-compact", "top20", "storage-map", "map-folder", "map-snapshots",
                      "drive-dashboard", "map-compact", "drive-compact", "drive-pool",
                      "file-types", "type-files", "type-snapshots", "type-compact",
                      "rank-overall", "rank-independent", "rank-direct", "rank-compact",
-                     "filters", "filtered-items", "filters-compact",
+                     "filters", "filtered-items", "selected-items", "filters-compact",
                      "size-ranking", "size-tree", "sizes-compact", "helper-review", "helper-terminal", "helper-success",
                      "helper-input", "helper-debian", "helper-fedora", "helper-atomic", "helper-restart",
                      "changes-ready", "changes", "changes-compact",

@@ -204,9 +204,24 @@ public:
         // Keep location actions on a visible row after closing a branch.
         connect(this,&QTreeView::collapsed,this,[this](const QModelIndex &folder){
             expandedNodes.remove(folder.internalId());
+            const bool follow=selectionMode()!=ExtendedSelection ||
+                    (singleSelection(this).isValid() && selectionModel()->isSelected(currentIndex()));
+            if (!follow) {
+                // Never leave hidden descendants in the subtotal or silently
+                // replace a group with the whole folder on collapse.
+                QItemSelection hidden;
+                for (const auto &range:selectionModel()->selection()) {
+                    for (auto p=range.parent();p.isValid();p=p.parent()) {
+                        if (p==folder) {hidden.append(range);break;}
+                    }
+                }
+                if (!hidden.isEmpty()) selectionModel()->select(hidden,QItemSelectionModel::Deselect);
+            }
             for (auto p=currentIndex().parent();p.isValid();p=p.parent()) {
                 if (p==folder) {
-                    setCurrentIndex(folder);
+                    if (!follow)
+                        selectionModel()->setCurrentIndex(folder,QItemSelectionModel::NoUpdate);
+                    else setCurrentIndex(folder);
                     break;
                 }
             }
@@ -231,6 +246,11 @@ public:
         p->restore();
     }
     void keyPressEvent(QKeyEvent *event) override {
+        if (selectionMode()==ExtendedSelection && event->key()==Qt::Key_Escape && selectionModel()->hasSelection()) {
+            clearSelection();
+            event->accept();
+            return;
+        }
         if (event->modifiers()==Qt::AltModifier && (event->key()==Qt::Key_1 || event->key()==Qt::Key_2)) {
             const auto by=event->key()==Qt::Key_1?SizeMetric::Allocated:SizeMetric::Apparent;
             sortBySize(static_cast<SizeModel*>(model())->sizeColumn(by));
@@ -262,6 +282,16 @@ class DriveView final : public ResultsView {
 class ItemsView final : public ResultsView {
     QMap<int,int> expandedLevels;
     int lastWidth=0, manualWidth=0;
+
+    void drawRow(QPainter *p,const QStyleOptionViewItem &opt,const QModelIndex &idx) const override {
+        QTreeView::drawRow(p,opt,idx);
+        // Accent marks keep disjoint selections visible even when the user
+        // chose a colour close to the alternating row background.
+        if (selectionModel()->isSelected(idx)) {
+            const int x=isRightToLeft()?viewport()->width()-4:0;
+            p->fillRect(x,opt.rect.top()+2,4,opt.rect.height()-4,colors.link);
+        }
+    }
 
     void fitName() {
         if (!header()->count()) return;
@@ -296,6 +326,7 @@ class ItemsView final : public ResultsView {
     }
 public:
     ItemsView() {
+        setSelectionMode(ExtendedSelection);
         connect(this,&QTreeView::expanded,this,[this](const QModelIndex &i){trackBranch(i,1);});
         connect(this,&QTreeView::collapsed,this,[this](const QModelIndex &i){trackBranch(i,-1);});
     }
@@ -322,11 +353,11 @@ public:
             QRectF track(opt.rect.left()+8,opt.rect.center().y()-2,opt.rect.width()-80,5);
             p->setPen(Qt::NoPen);
             p->setBrush(theme::track());
-            p->drawRoundedRect(track,2,2);
+            p->drawRoundedRect(track,theme::radius(2),theme::radius(2));
             if (ratio.toDouble()>0) {
                 track.setWidth(qMax(2.,track.width()*ratio.toDouble()));
                 p->setBrush(item.palette.color(QPalette::Text));
-                p->drawRoundedRect(track,2,2);
+                p->drawRoundedRect(track,theme::radius(2),theme::radius(2));
             }
         }
         auto font=item.font;
@@ -365,14 +396,16 @@ public:
         if (!isEnabled()) p.setOpacity(.58);
         if (hasFocus()) {
             p.setPen(colors.warning);
-            p.drawRoundedRect(0,height()/2-12,41,24,12,12);
+            p.drawRoundedRect(0,height()/2-12,41,24,theme::radius(12),theme::radius(12));
         }
         p.setPen(isChecked()?colors.accent:colors.control);
         p.setBrush(isChecked()?colors.accent:colors.raised);
         int y=height()/2;
-        p.drawRoundedRect(2,y-10,37,20,10,10);
+        p.drawRoundedRect(2,y-10,37,20,theme::radius(10),theme::radius(10));
         p.setBrush(isChecked()?colors.page:colors.secondary);
-        p.drawEllipse(QPoint(isChecked()?29:12,y),7,7);
+        const auto x=isChecked()?29:12;
+        if (theme::developer()) p.drawRect(x-7,y-7,14,14);
+        else p.drawEllipse(QPoint(x,y),7,7);
         p.setPen(underMouse() && isEnabled()?colors.link:colors.ink);
         p.drawText(rect().adjusted(49,0,0,0),Qt::AlignVCenter|Qt::AlignLeft,text());
     }
@@ -484,7 +517,7 @@ Window::Window(Preferences *preference,std::function<Inventory()> getVolumes, De
     :desktop(std::move(send)),preferences(preference),choices(preference?preference->load():Settings{}),
      activeScale(QApplication::arguments().contains("--system-scale")?100:choices.scale),
      setup(std::move(installer)),systemCall(std::move(request)),provider(std::move(getVolumes)) {
-    theme::apply(choices.theme);
+    theme::apply(choices.theme,choices.highlight);
     if (!systemCall) systemCall=[](const QDBusMessage &call){
         return QDBusConnection::systemBus().asyncCall(call,call.isInteractiveAuthorizationAllowed()?125000:3000);
     };
@@ -1146,6 +1179,68 @@ void Window::locationMenu(Id id,QPoint pos) {
     }
 }
 
+QWidget *Window::itemTotalBar() {
+    auto bar=new QFrame;
+    bar->setObjectName("itemTotals");
+    auto layout=new QHBoxLayout(bar);
+    layout->setContentsMargins(12,4,8,4);
+    layout->setSpacing(8);
+    auto field=[&](const char *name) {
+        auto value=new StatusLabel;
+        value->setObjectName(name);
+        value->setTextFormat(Qt::PlainText);
+        value->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        layout->addWidget(value,1);
+        return value;
+    };
+    resultTotal=field("resultTotal");
+    auto divider=new QFrame;
+    divider->setObjectName("totalsDivider");
+    divider->setFixedSize(1,22);
+    layout->addWidget(divider);
+    selectionTotal=field("selectionTotal");
+    clearSelection=new QPushButton("Clear");
+    clearSelection->setObjectName("clearSelection");
+    clearSelection->setAccessibleName("Clear selection");
+    clearSelection->setToolTip("Clear selection  ·  Esc");
+    layout->addWidget(clearSelection);
+    connect(clearSelection,&QPushButton::clicked,items,[this]{
+        items->clearSelection();
+        items->setFocus(Qt::TabFocusReason);
+    });
+    connect(items->selectionModel(),&QItemSelectionModel::selectionChanged,this,&Window::refreshItemTotals);
+    connect(model,&QAbstractItemModel::modelReset,this,[this,bar]{
+        totalsPending=false;
+        bar->setVisible(report && !report->totalsOnly());
+        refreshItemTotals();
+    });
+    bar->hide();
+    return bar;
+}
+
+void Window::refreshItemTotals() {
+    auto fill=[&](QLabel *label,const QString &text,const QString &tip,const QString &shortText={}) {
+        label->setProperty("compactText",shortText);
+        label->setText(text);
+        label->setAccessibleDescription(tip);
+        label->setToolTip(tip);
+    };
+    auto displayTotal=[&](QLabel *label,const ItemTotals &total,bool selection) {
+        fill(label,total.summary(choices.sizes,selection),total.details(selection),
+             total.summary(choices.sizes,selection,true));
+    };
+    const bool available=report && !report->totalsOnly() && !totalsPending;
+    if (available) displayTotal(resultTotal,model->totals(),false);
+    else if (report && totalsPending) fill(resultTotal,"Results pending","The previous list stays visible during a search.");
+    else fill(resultTotal,{},{});
+    selectedItems=available?model->selectedTotals(items->selectionModel()->selection()):ItemTotals{};
+    clearSelection->setEnabled(selectedItems.count()!=0);
+    if (selectedItems.count()) displayTotal(selectionTotal,selectedItems,true);
+    else fill(selectionTotal,"Ctrl or Shift to select multiple rows",
+              "Ctrl-click to add or remove a row. Shift-click to select a range. Esc clears the selection.");
+    theme::tone(selectionTotal,selectedItems.count()?"active":"");
+}
+
 QWidget *Window::itemActions(QTreeView *view) {
     const bool driveView=view==tree;
     auto result=new QWidget;
@@ -1190,6 +1285,13 @@ QWidget *Window::itemActions(QTreeView *view) {
             text=display(excluded.mount.path)+"  ·  "+display(excluded.reason);
         } else if (!report) text="Start a scan to browse this view.";
         else if (report->totalsOnly()) text="Stopped before the item list was ready. Rescan to browse individual items.";
+        else if (!driveView && selectedItems.count()>1) {
+            text=selectedItems.breakdown();
+            if (selectedItems.duplicates) text+="  ·  Duplicate paths add no extra bytes.";
+            else if (selectedItems.covered) text+="  ·  Nested rows count once.";
+            else if (selectedItems.folders) text+="  ·  Folders include their contents.";
+            else text+="  ·  Esc clears the selection.";
+        }
         else if (!driveView && !model->rowCount()) text="No matches. Check filters or scan details.";
         else if (!driveView && report->legacySizes) text="Update the admin helper and rescan to compare apparent sizes.";
         else if (condensedView()) text="Condensed list. Sizes include unlisted entries.";
@@ -1203,9 +1305,7 @@ QWidget *Window::itemActions(QTreeView *view) {
         path->setToolTip(text);
     };
     updateActions(none);
-    auto active=[node,view]{
-        return view->selectionModel()->hasSelection()?node(view->currentIndex()):none;
-    };
+    auto active=[node,view]{return node(singleSelection(view));};
     connect(view->selectionModel(),&QItemSelectionModel::currentChanged,this,[=]{updateActions(active());});
     connect(view->selectionModel(),&QItemSelectionModel::selectionChanged,this,[=]{updateActions(active());});
     connect(view->model(),&QAbstractItemModel::modelReset,this,[=]{updateActions(none);});
@@ -1215,6 +1315,7 @@ QWidget *Window::itemActions(QTreeView *view) {
     connect(view,&QWidget::customContextMenuRequested,this,[this,view,node](QPoint pos){
         auto index=view->indexAt(pos);
         if (!index.isValid()) return;
+        if (view->selectionModel()->isSelected(index) && !singleSelection(view).isValid()) return;
         view->setCurrentIndex(index);
         locationMenu(node(index),view->viewport()->mapToGlobal(pos));
     });
@@ -1307,6 +1408,7 @@ QWidget *Window::allItems() {
         items->scrollToTop();
     });
     layout->addWidget(items,1);
+    layout->addWidget(itemTotalBar());
     layout->addWidget(itemActions(items));
     connect(model,&QAbstractItemModel::modelReset,this,[this,collapse]{
         const auto [type,category,criteria]=itemFilter();
@@ -1340,7 +1442,11 @@ QWidget *Window::allItems() {
     connect(search,&QLineEdit::textChanged,this,[this]{
         cancelSearch();
         if (search->text().isEmpty()) filter();
-        else debounce.start(220);
+        else {
+            debounce.start(220);
+            totalsPending=true;
+            refreshItemTotals();
+        }
     });
     connect(&debounce,&QTimer::timeout,this,&Window::filter);
     connect(kind,&QComboBox::currentIndexChanged,this,[this](int index){
@@ -1453,6 +1559,7 @@ void Window::applySettings() {
                                -Settings::limits.begin());
     tree->setColumnHidden(TreeModel::Share,!choices.percentages);
     treeModel->format=model->format=summary->format=choices.sizes;
+    refreshItemTotals();
     dashboard->setFormat(choices.sizes);
     storageMap->setFormat(choices.sizes);
     typeView->setFormat(choices.sizes);
@@ -2340,6 +2447,8 @@ void Window::filterItems(std::shared_ptr<Navigation> restore) {
         return;
     }
     matches->setText("Searching…");
+    totalsPending=true;
+    refreshItemTotals();
     searchWorker=std::jthread([this,source=std::shared_ptr<const Report>(report),ticket=searchGeneration,
                                name,type,mount,scope=driveScope,restore](std::stop_token stop){
         lowerWorkerPriority();

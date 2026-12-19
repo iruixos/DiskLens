@@ -134,7 +134,7 @@ public:
         p.setRenderHint(QPainter::Antialiasing);
         p.setBrush(underMouse()?colors.raised:colors.panel);
         p.setPen(hasFocus()?colors.gold:isChecked()?accent:colors.border);
-        p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),11,11);
+        p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),theme::radius(11),theme::radius(11));
         paintSymbol(p,Symbol::Disk,accent,13,18,22);
         const int end=width()-41;
         auto text=[&](const QString &s,int left,int right,int top,QColor ink,int size,
@@ -175,11 +175,11 @@ public:
         if (!usage.isEmpty()) {
             p.setPen(Qt::NoPen);
             p.setBrush(theme::track());
-            p.drawRoundedRect(QRectF(x,y,end-x,6),3,3);
+            p.drawRoundedRect(QRectF(x,y,end-x,6),theme::radius(3),theme::radius(3));
             if (ratio>0) {
                 if (!external) p.setBrush(theme::brand({double(x),0},{double(end),0}));
                 else p.setBrush(accent);
-                p.drawRoundedRect(QRectF(x,y,(end-x)*ratio,6),3,3);
+                p.drawRoundedRect(QRectF(x,y,(end-x)*ratio,6),theme::radius(3),theme::radius(3));
             }
         }
         p.translate(width()-21,29);

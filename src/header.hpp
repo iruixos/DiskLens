@@ -9,6 +9,7 @@ QPixmap themePreview(Theme id,QSize size,qreal scale);
 
 class BrandHeader : public QWidget {
     QPixmap banner;
+    QColor highlight;
     Theme variant=Theme::Count;
     void renderBanner();
     QString adminBadge;

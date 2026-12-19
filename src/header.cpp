@@ -1,4 +1,5 @@
 #include "header.hpp"
+#include "theme_art.hpp"
 #include "theme.hpp"
 #include "widgets.hpp"
 #include <QFile>
@@ -23,15 +24,16 @@ QByteArray artwork(const QString &path,Theme id) {
     tint("#f527a5",c.accent);
     tint("#fb4a79",c.middle);
     tint("#ff923e",c.end);
-    const bool light=id==Theme::Light;
-    tint("#ff3cac",light?QColor("#f32886"):c.accent);
-    tint("#ff617f",light?QColor("#f75d71"):c.middle);
-    tint("#ff994a",light?QColor("#ff9650"):c.end);
-    tint("#ffcc8c",light?QColor("#ffcc8c"):c.folder);
+    const bool light=theme::light(id);
+    const bool atlas=id==Theme::Atlas,sea=id==Theme::SeaGlass;
+    tint("#ff3cac",atlas?QColor("#3d9e83"):sea?QColor("#36cdc0"):light?QColor("#f32886"):c.accent);
+    tint("#ff617f",atlas?QColor("#8fc5a6"):sea?QColor("#70c6e7"):light?QColor("#f75d71"):c.middle);
+    tint("#ff994a",atlas?QColor("#ffb674"):sea?QColor("#888cde"):light?QColor("#ff9650"):c.end);
+    tint("#ffcc8c",atlas?QColor("#ffd198"):sea?QColor("#8ee4fa"):light?QColor("#ffcc8c"):c.folder);
     tint("#201520",light?c.ink:c.page);
     tint("#43182e",light?c.ink:c.selection);
     tint("#291927",light?c.ink:c.panel);
-    tint("#ff9db2",light?QColor("#ffc5dc"):c.link);
+    tint("#ff9db2",atlas?QColor("#f8cc9f"):sea?QColor("#c2f6fc"):light?QColor("#ffc5dc"):c.link);
     return svg;
 }
 
@@ -53,7 +55,7 @@ void spark(QPainter &p,QPointF point,QColor color,double size) {
 }
 
 // Draw in a 160-unit high coordinate system centred on the lens. The same
-// art is cropped into the radio buttons on the Appearance page.
+// art is cropped into the radio buttons on the Themes page.
 void circuits(QPainter &p,qreal left,QColor start,QColor middle,QColor end,bool terminal) {
     for (int row=-6;row<=6;++row) {
         for (int col=int(left/16);col<16;++col) {
@@ -177,7 +179,8 @@ void paintHeaderArtwork(QPainter &p,QSize size,Theme id,int reserved,bool admin)
     const auto w=size.width(),h=size.height();
     const bool contrast=id==Theme::Contrast;
     const auto start=admin?c.gold:c.accent, middle=admin?c.gold:c.middle, end=admin?c.gold:c.end;
-    const auto ground=theme::mix(c.page,middle,contrast?0:id==Theme::Terminal?.055:.16);
+    const bool blocks=id==Theme::Developer;
+    const auto ground=blocks?c.panel:theme::mix(c.page,middle,contrast?0:id==Theme::Terminal || id==Theme::Graphite?.055:.16);
     QLinearGradient bg(0,h,w,0);
     bg.setColorAt(0,c.page);
     bg.setColorAt(.28,theme::mix(c.page,ground,.17));
@@ -190,9 +193,9 @@ void paintHeaderArtwork(QPainter &p,QSize size,Theme id,int reserved,bool admin)
     p.translate(w-h*1.39,h*.5);
     p.scale(unit,unit);
     const auto left=std::min(-95.,(reserved-w)/unit+222);
-    if (!contrast) {
+    if (!contrast && !blocks) {
         QRadialGradient halo(0,0,215);
-        halo.setColorAt(0,alpha(end,id==Theme::Light?35:94));
+        halo.setColorAt(0,alpha(end,id==Theme::Light?35:theme::light(id) || id==Theme::Graphite?30:94));
         halo.setColorAt(1,alpha(middle,0));
         p.fillRect(QRectF(-220,-85,440,170),halo);
     }
@@ -203,17 +206,19 @@ void paintHeaderArtwork(QPainter &p,QSize size,Theme id,int reserved,bool admin)
     case Theme::Ultraviolet: ribbons(p,left,c,id==Theme::Light);break;
     case Theme::Terminal:
     case Theme::Dark: circuits(p,left,start,middle,end,id==Theme::Terminal);break;
-    default:break;
+    default:paintThemeArt(p,left,id,c);break;
     }
-    p.setBrush(Qt::NoBrush);
-    for (int radius : {77,85,116,164}) {
-        if (contrast && (radius==85 || radius==164)) continue;
-        p.setPen(QPen(alpha(end,contrast?255:105),contrast?2.:1.));
-        p.drawEllipse(QPointF(),radius,radius);
+    if (!blocks) {
+        p.setBrush(Qt::NoBrush);
+        for (int radius : {77,85,116,164}) {
+            if (contrast && (radius==85 || radius==164)) continue;
+            p.setPen(QPen(alpha(end,contrast?255:105),contrast?2.:1.));
+            p.drawEllipse(QPointF(),radius,radius);
+        }
+        p.setPen(QPen(end,2));
+        p.drawArc(QRectF(-77,-77,154,154),-20*16,60*16);
+        p.drawArc(QRectF(-77,-77,154,154),144*16,73*16);
     }
-    p.setPen(QPen(end,2));
-    p.drawArc(QRectF(-77,-77,154,154),-20*16,60*16);
-    p.drawArc(QRectF(-77,-77,154,154),144*16,73*16);
     QSvgRenderer disk(artwork(":/disklens.svg",id));
     disk.render(&p,QRectF(-63,-63,126,126));
     p.restore();
@@ -274,6 +279,7 @@ void BrandHeader::fit(int height) {
 
 void BrandHeader::renderBanner() {
     variant=theme::current();
+    highlight=colors.accent;
     banner=canvas(size(),devicePixelRatioF());
     QPainter p(&banner);
     p.setRenderHint(QPainter::Antialiasing);
@@ -282,7 +288,7 @@ void BrandHeader::renderBanner() {
     // Leave room for the actual desktop font, including wide fallback fonts.
     const qreal scale=std::min(1.,h/128.);
     QFont title(QFontInfo(font()).family());
-    title.setWeight(QFont::Light);
+    title.setWeight(theme::developer()?QFont::Bold:QFont::Light);
     title.setPixelSize(qRound(40*scale));
     p.setFont(title);
     const qreal top=(h-38*scale-p.fontMetrics().height())/2;
@@ -310,11 +316,11 @@ void BrandHeader::renderBanner() {
     p.drawText(QRectF(25,top+38*scale,w-25,p.fontMetrics().height()),Qt::AlignLeft|Qt::AlignVCenter,"DiskLens");
     if (admin) {
         p.setFont(badgeFont);
-        const bool light=variant==Theme::Light;
+        const bool light=theme::light(variant);
         const auto label=light?colors.ink:colors.page;
         p.setPen(QPen(colors.gold,1));
         p.setBrush(light?QColor("#ffda69"):colors.gold);
-        p.drawRoundedRect(badge,8,8);
+        p.drawRoundedRect(badge,theme::radius(8),theme::radius(8));
         paintSymbol(p,Symbol::Admin,label,badge.x()+11,badge.y()+7,18);
         p.setPen(label);
         p.drawText(badge.adjusted(36,0,-8,0),Qt::AlignLeft|Qt::AlignVCenter,text);
@@ -325,7 +331,7 @@ void BrandHeader::renderBanner() {
 }
 
 void BrandHeader::paintEvent(QPaintEvent *) {
-    if (variant!=theme::current() || banner.size()!=size()*devicePixelRatioF() ||
+    if (variant!=theme::current() || highlight!=colors.accent || banner.size()!=size()*devicePixelRatioF() ||
         banner.devicePixelRatio()!=devicePixelRatioF()) renderBanner();
     QPainter(this).drawPixmap(0,0,banner);
 }

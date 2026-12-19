@@ -82,6 +82,8 @@ void benchmarkSearch() {
         loop.exec();
         worker.join();
         assert(rows.roots.size()==matches && rows.apparentRoots.size()==rows.roots.size());
+        assert(rows.totals.files==matches && !rows.totals.folders && !rows.totals.covered);
+        assert(rows.totals.allocated && rows.totals.apparent);
         assert(std::ranges::is_sorted(rows.apparentRoots,[&](Id a,Id b){return r.largerFirst(a,b,SizeMetric::Apparent);}));
         assert(ticks>0 || duration<10);
         heartbeat();

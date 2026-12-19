@@ -259,6 +259,7 @@ class StorageMap::Canvas final : public QWidget {
     int hover=-1;
     QPixmap background;
     Theme cachedTheme=Theme::Count;
+    QColor cachedAccent;
     SizeFormat cachedFormat;
     QFont cachedFont;
     QPointF cachedOrigin;
@@ -407,7 +408,7 @@ class StorageMap::Canvas final : public QWidget {
             auto shade=colors.page;
             shade.setAlpha(n++%2?56:91);
             p.setBrush(shade);
-            p.drawRoundedRect(band,4,4);
+            p.drawRoundedRect(band,theme::radius(4),theme::radius(4));
             if (h<21) continue;
             p.setFont(face(font(),12,QFont::Medium));
             auto label=band.adjusted(8,0,-8,0);
@@ -454,7 +455,7 @@ class StorageMap::Canvas final : public QWidget {
         const auto stroke=active?2.25:1.;
         p.setPen(QPen(border,stroke));
         p.setBrush(fill);
-        auto radius=qMin(8.,qMin(cell.width(),cell.height())/4);
+        auto radius=theme::radius(qMin(8.,qMin(cell.width(),cell.height())/4));
         const auto inset=stroke/2;
         p.drawRoundedRect(cell.adjusted(inset,inset,-inset,-inset),radius,radius);
         if (cell.width()>=22 && cell.width()<66 && cell.height()>82) {
@@ -512,7 +513,7 @@ class StorageMap::Canvas final : public QWidget {
             background={};
             return false;
         }
-        if (background.isNull() || cachedTheme!=theme::current() ||
+        if (background.isNull() || cachedTheme!=theme::current() || cachedAccent!=colors.accent ||
             cachedFormat!=view.format || cachedFont!=font() || cachedOrigin!=origin ||
             background.size()!=pixels || background.devicePixelRatio()!=dpr) {
             background=QPixmap(pixels);
@@ -525,6 +526,7 @@ class StorageMap::Canvas final : public QWidget {
             base.setRenderHint(QPainter::Antialiasing);
             for (int i=0;i<int(tiles.size());++i) paintTile(base,i,false);
             cachedTheme=theme::current();
+            cachedAccent=colors.accent;
             cachedFormat=view.format;
             cachedFont=font();
             cachedOrigin=origin;
@@ -538,7 +540,7 @@ class StorageMap::Canvas final : public QWidget {
         if (tiles.empty()) {
             p.setPen(colors.border);
             p.setBrush(colors.panel);
-            p.drawRoundedRect(rect().adjusted(1,1,-1,-1),12,12);
+            p.drawRoundedRect(rect().adjusted(1,1,-1,-1),theme::radius(12),theme::radius(12));
             p.setPen(colors.secondary);
             const auto r=view.level.report;
             auto msg=!r?QString("Start a scan to explore storage."):r->totalsOnly()?QString("Stopped · Only totals are available."):

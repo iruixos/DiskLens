@@ -116,6 +116,10 @@ void sharedDrives() {
     assert(!DriveScope::select(r,{0,1,2,3,4}) && !DriveScope::select(r,{}));
     auto rows=ItemModel::collect(r,"record",ItemModel::Files,-1,{},two);
     assert(rows.roots.size()==120 && rows.apparentRoots.size()==120);
+    const auto bytes=4U*435+30*(200+300+400);
+    assert(rows.totals.allocated==bytes && rows.totals.apparent==bytes*2);
+    assert(ItemModel::collect(r,{},ItemModel::All,-1,{},two).totals.allocated==bytes);
+    assert(ItemModel::collect(r,{},ItemModel::All,-1,{},one).totals.allocated==300435);
     assert(ItemModel::collect(r,{},ItemModel::All,1,{},two).roots.empty());
     TreeModel tree(nullptr);
     tree.setReport(&r,SizeMetric::Apparent,true,two);

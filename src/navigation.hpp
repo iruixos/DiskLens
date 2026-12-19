@@ -7,6 +7,10 @@
 class QTreeView;
 
 namespace lens {
+// A current index may be unselected after Ctrl-click. Row actions and
+// single-path bookmarks must both refer to the actual selection.
+QModelIndex singleSelection(QTreeView *view);
+
 // A rescan bookmarks paths for the worker to resolve in the new report.
 // Returning to the same standard report can reuse its row IDs directly.
 struct Navigation {

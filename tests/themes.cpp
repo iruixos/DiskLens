@@ -21,6 +21,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QListWidget>
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
@@ -268,6 +269,7 @@ void edit(Window &w,const std::function<void(QDialog *,QButtonGroup *)> &action)
         auto group=dialog->findChild<QButtonGroup*>("themePicker");
         assert(group && group->exclusive() && group->buttons().size()==int(Theme::Count));
         assert(group->checkedId()==int(theme::current()));
+        dialog->findChild<QListWidget*>("settingsSections")->setCurrentRow(1);
         action(dialog,group);
         ran=true;
     });
@@ -331,6 +333,56 @@ void checkTheme(Window &w,QButtonGroup *group,Theme id) {
     }
     assert(w.findChild<QPushButton*>("admin")->isChecked());
     assert(w.findChild<QLabel*>("status")->text().contains("Authentication required at start"));
+}
+
+void checkHighlights(Window &w,QPushButton *custom) {
+    auto header=w.findChild<QWidget*>("brandHeader");
+    const auto gold=header->grab().toImage();
+    const auto fills=colors.mapTiles;
+    const auto dark=theme::palette(Theme::Dark).accent;
+    assert(colors.accent==QColor("#ffc440"));
+    QTimer::singleShot(0,custom,[&] {
+        auto d=w.findChild<QDialog*>("highlightDialog");
+        assert(d && QApplication::activeModalWidget()==d);
+        assert(d->width()<=d->parentWidget()->width() && d->height()<=d->parentWidget()->height());
+        auto group=d->findChild<QButtonGroup*>("highlightPresets");
+        auto input=d->findChild<QLineEdit*>("highlightHex");
+        auto accept=d->findChild<QPushButton*>("highlightApply");
+        assert(group->checkedId()==10 && group->buttons().size()==12);
+        assert(input->text()=="#FFC440" && accept->isEnabled());
+        QTest::keyClick(group->checkedButton(),Qt::Key_Up);
+        assert(group->checkedId()==6 && input->text()=="#8A5CF6");
+        for (int i=0;i<12;++i) {
+            auto radio=group->button(i);
+            radio->click();
+            assert(group->checkedId()==i && input->text()==radio->toolTip());
+            assert(colors.mapTiles==fills && theme::palette(Theme::Dark).accent==dark);
+            checkContrast(Theme::Developer);
+        }
+        for (auto invalid:{"","#","1","12345","1234567","#gggggg","red","#00000000"}) {
+            input->setText(invalid);
+            assert(!accept->isEnabled() && !group->checkedButton());
+        }
+        for (auto valid:{"000000","#ffffff","#002200"," dE0CBa ","#6143b7"}) {
+            input->setText(valid);
+            assert(accept->isEnabled() && !group->checkedButton());
+            checkContrast(Theme::Developer);
+        }
+        d->findChild<QPushButton*>("resetHighlight")->click();
+        assert(group->checkedId()==10 && colors.accent==QColor("#ffc440"));
+        group->button(0)->click();
+        assert(colors.accent.blue()>colors.accent.red() && header->grab().toImage()!=gold);
+        QTest::keyClick(d,Qt::Key_Escape);
+    });
+    custom->click();
+    assert(colors.accent==QColor("#ffc440") && header->grab().toImage()==gold);
+    QTimer::singleShot(0,custom,[&] {
+        auto d=w.findChild<QDialog*>("highlightDialog");
+        d->findChild<QLineEdit*>("highlightHex")->setText("24b38f");
+        d->findChild<QPushButton*>("highlightApply")->click();
+    });
+    custom->click();
+    assert(custom->text().contains("#24B38F") && header->grab().toImage()!=gold);
 }
 
 void checkDial(Theme id) {
@@ -426,14 +478,31 @@ void testThemes(const Inventory &drives,void (*preview)(QWidget &)) {
             assert((retainedIcon.pixmap(30,30).toImage()==original)==(i==0));
         }
         QTest::keyClick(group->checkedButton(),Qt::Key_Left);
-        assert(theme::current()==Theme::Contrast);
+        assert(theme::current()==Theme::SeaGlass);
+        QTest::keyClick(group->checkedButton(),Qt::Key_Up);
+        assert(theme::current()==Theme::Atlas);
+        QTest::keyClick(group->checkedButton(),Qt::Key_Down);
+        assert(theme::current()==Theme::SeaGlass);
         QTest::keyClick(group->checkedButton(),Qt::Key_Home);
         assert(theme::current()==Theme::Dark);
         QTest::keyClick(group->checkedButton(),Qt::Key_End);
-        assert(theme::current()==Theme::Light);
+        assert(theme::current()==Theme::Developer);
         QTest::keyClick(group->checkedButton(),Qt::Key_Tab);
+        auto custom=d->findChild<QPushButton*>("customizeHighlight");
+        assert(custom->isVisible() && custom->hasFocus());
+        checkHighlights(w,custom);
+        // The offscreen plugin has no window manager to reactivate the parent.
+        assert(QApplication::activeModalWidget()==d && d->focusWidget()==custom);
+        if (QApplication::platformName()=="offscreen") d->activateWindow();
+        assert(QTest::qWaitFor([&]{return custom->hasFocus();}));
+        group->button(int(Theme::Dark))->click();
+        assert(!custom->isVisible());
+        group->button(int(Theme::Developer))->click();
+        assert(custom->isVisible() && custom->text().contains("#24B38F"));
+        d->findChild<QListWidget*>("settingsSections")->setCurrentRow(0);
         auto style=d->findChild<QComboBox*>("progressStyle");
         auto preview=d->findChild<QWidget*>("indicatorPreview");
+        style->setFocus(Qt::TabFocusReason);
         assert(style->hasFocus() && style->currentText()=="Circular" && preview->isVisible());
         style->setCurrentIndex(int(Indicator::Pyramid));
         assert(preview->accessibleName()=="Pyramid (experimental) preview");
@@ -456,6 +525,8 @@ void testThemes(const Inventory &drives,void (*preview)(QWidget &)) {
     choose(w,Theme::Contrast);
     edit(w,[&](QDialog *d,QButtonGroup *group){
         d->resize(670,395);
+        auto pages=d->findChild<QListWidget*>("settingsSections");
+        pages->setCurrentRow(0);
         auto style=d->findChild<QComboBox*>("progressStyle");
         style->setCurrentIndex(int(Indicator::DiskStack));
         QApplication::processEvents();
@@ -466,6 +537,7 @@ void testThemes(const Inventory &drives,void (*preview)(QWidget &)) {
             assert(style->fontMetrics().horizontalAdvance(style->itemText(i))<=field.width());
         for (auto area:d->findChildren<QScrollArea*>()) if (area->isVisible())
             assert(!area->horizontalScrollBar()->maximum());
+        pages->setCurrentRow(1);
         d->findChild<QPushButton*>("restoreDefaults")->click();
         checkTheme(w,group,Theme::Dark);
         for (auto area:d->findChildren<QScrollArea*>()) if (area->isVisible()) {

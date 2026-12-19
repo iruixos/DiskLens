@@ -602,6 +602,25 @@ static void checkUI(const Inventory &drives) {
     openItem->click();
     assert(calls.last().member()=="ShowFolders" && calls.last().arguments()[0].toStringList()[0].endsWith("/Storage/Movies"));
 
+    // A collapsed folder must not leave a hidden child in a multi-selection.
+    arrow(movies);
+    items->setCurrentIndex(movies);
+    auto selection=items->selectionModel();
+    auto selected=w.findChild<QLabel*>("selectionTotal");
+    const auto folderTotal=selected->text().section("selected",1);
+    selection->select(aurora,QItemSelectionModel::Select|QItemSelectionModel::Rows);
+    assert(selected->text().startsWith("2 selected") && selected->text().section("selected",1)==folderTotal);
+    assert(selected->toolTip().contains("1 row is already included"));
+    assert(!openItem->isEnabled());
+    selection->select(projects,QItemSelectionModel::Select|QItemSelectionModel::Rows);
+    assert(selected->text().startsWith("3 selected"));
+    sortBySize();
+    sortBySize();
+    assert(selection->isSelected(movies) && selection->isSelected(aurora) && selection->isSelected(projects));
+    arrow(movies);
+    assert(!selection->isSelected(aurora) && selection->isSelected(movies) && selection->isSelected(projects));
+    assert(!openItem->isEnabled() && selected->text().startsWith("2 selected"));
+
     items->setCurrentIndex(projects);
     QTest::keyClick(items,Qt::Key_Return);
     assert(items->isExpanded(projects));
@@ -2189,6 +2208,17 @@ static int checkPreference(int argc,char **argv) {
                 assert(preference.save(old,other));
                 combo("landingTab")->setCurrentIndex(2);
             }
+            else if (action=="developer") {
+                themes->button(int(Theme::Developer))->click();
+                QTimer::singleShot(0,d,[&]{
+                    auto highlight=d->findChild<QDialog*>("highlightDialog");
+                    assert(highlight && QApplication::activeModalWidget()==highlight);
+                    highlight->findChild<QButtonGroup*>("highlightPresets")->button(0)->click();
+                    highlight->findChild<QPushButton*>("highlightApply")->click();
+                });
+                d->findChild<QPushButton*>("customizeHighlight")->click();
+                assert(theme::developer() && preference.load()==old);
+            }
             else if (action=="pyramid") indicator->setCurrentIndex(2);
             else if (action=="disk-stack") indicator->setCurrentIndex(3);
             else if (action=="map") combo("landingTab")->setCurrentIndex(3);
@@ -2215,6 +2245,7 @@ static int checkPreference(int argc,char **argv) {
             assert(theme::current()==Theme::Light);
             assert(preference.load().theme==(old.remember && preference.writable()?Theme::Light:old.theme));
         }
+        if (action=="developer") assert(preference.load().highlight==0x3e81f6);
         if (action=="reset") assert(theme::current()==Theme::Dark && w.findChild<QAction*>("circular")->isChecked());
         if (action=="pyramid") assert(w.findChild<QAction*>("pyramid")->isChecked());
         if (action=="disk-stack") assert(w.findChild<QAction*>("disk-stack")->isChecked());

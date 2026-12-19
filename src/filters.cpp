@@ -180,6 +180,69 @@ struct Criteria {
 };
 }
 
+void ItemTotals::add(const Entry &e,bool inside) {
+    if (e.has(Directory)) ++folders;
+    else ++files;
+    if (e.has(Duplicate)) {++duplicates;return;}
+    if (inside) {++covered;return;}
+    snapshots|=e.has(InSnapshot);
+    partial|=e.has(Directory) && e.has(Partial);
+    if (e.missingBlocks()) ++missingBlocks;
+    else allocated=addLength(allocated,e.bytes);
+    if (e.apparent==unknownSize) ++missingLengths;
+    else apparent=addLength(apparent,e.apparent);
+}
+
+ItemTotals ItemTotals::measure(const Report &r,std::span<const Id> ids,std::stop_token stop) {
+    ItemTotals out;
+    // Small selections can be far apart on a very large drive. Walk only
+    // their ancestor chains, stopping at each snapshot accounting boundary.
+    if (ids.size()<=32) {
+        for (Id id:ids) {
+            if (stop.stop_requested()) return {};
+            bool inside=false;
+            for (Id p=id;ids.size()>1 && r.items[p].countsInParent();p=r.items[p].parent) {
+                const auto parent=r.items[p].parent;
+                if (parent==none || r.items[parent].has(Root)) break;
+                if (std::find(ids.begin(),ids.end(),parent)!=ids.end()) {inside=true;break;}
+            }
+            out.add(r.items[id],inside);
+        }
+        return out;
+    }
+    // A flat filter or range selection can include a folder and thousands
+    // of its descendants. Mark selected entries, then propagate containment
+    // once in parent-first order. Pure file lists need no auxiliary storage.
+    Id first=none,last=0;
+    bool folders=false;
+    for (Id id:ids) {
+        if (stop.stop_requested()) return {};
+        first=std::min(first,id);
+        last=std::max(last,id);
+        folders|=r.items[id].has(Directory);
+    }
+    if (!folders) {
+        for (Id id:ids) {
+            if (stop.stop_requested()) return {};
+            out.add(r.items[id]);
+        }
+        return out;
+    }
+    std::vector<bool> counted(last-first+1);
+    for (Id id:ids) {
+        if (stop.stop_requested()) return {};
+        counted[id-first]=true;
+    }
+    for (Id id=first;id<=last;++id) {
+        if ((id&511)==0 && stop.stop_requested()) return {};
+        const auto &e=r.items[id];
+        const bool inside=e.countsInParent() && e.parent!=none && e.parent>=first && counted[e.parent-first];
+        if (counted[id-first]) out.add(e,inside);
+        else if (inside) counted[id-first]=true;
+    }
+    return out;
+}
+
 // Pure computation on a completed report. Only apply() touches Qt model state.
 ItemRows ItemModel::collect(const Report &r,const QString &name,ItemFilter filter,int volume,
                             std::stop_token stop,DriveFilter scope) {
@@ -196,6 +259,25 @@ ItemRows ItemModel::collect(const Report &r,const QString &name,ItemFilter filte
         return volume>=0?int(mount)==volume:!out.driveScope || out.driveScope->includes(mount);
     };
     out.flat=type==Files || advanced.active();
+    auto calculate=[&] {
+        if (out.flat && type!=Files) {
+            out.totals=ItemTotals::measure(r,out.roots,stop);
+            return;
+        }
+        // Top-level matches in a grouped view already form disjoint trees.
+        // Nested snapshots are browsable but excluded from their parent size.
+        for (Id id:out.roots) {
+            if (stop.stop_requested()) return;
+            out.totals.add(r.items[id]);
+        }
+        if (out.flat) return;
+        for (Id id:r.snapshotRoots) {
+            if (stop.stop_requested()) return;
+            const auto &e=r.items[id];
+            if (included(e.volume) && !r.items[e.parent].has(Root) &&
+                (out.inResult.empty() || out.inResult[e.parent])) out.totals.add(e);
+        }
+    };
     if (type==Directories && !out.flat) {
         out.directories.reserve(std::min<uint64_t>(r.total.dirs,r.order.size()));
         for (Id id:r.children) {
@@ -217,6 +299,8 @@ ItemRows ItemModel::collect(const Report &r,const QString &name,ItemFilter filte
         const auto apparent=r.siblings(mount,SizeMetric::Apparent);
         out.roots.assign(allocated.begin(),allocated.end());
         out.apparentRoots.assign(apparent.begin(),apparent.end());
+        calculate();
+        if (stop.stop_requested()) return {};
         return out;
     }
     // Walk names in storage order. In the grouped view, a matching directory
@@ -254,6 +338,8 @@ ItemRows ItemModel::collect(const Report &r,const QString &name,ItemFilter filte
         if (out.flat || (!needName?r.items[e.parent].has(Root):!out.inResult[e.parent]))
             out.roots.push_back(id);
     }
+    calculate();
+    if (stop.stop_requested()) return {};
     // Keep both header actions immediate. Never run the name or file type
     // matcher twice, and bound the non-interruptible sort for small results.
     if (r.canCompare() && !out.roots.empty()) {

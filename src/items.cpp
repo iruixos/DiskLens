@@ -1,6 +1,7 @@
 #include "widgets.hpp"
 #include "theme.hpp"
 #include <QDateTime>
+#include <QItemSelection>
 #include <algorithm>
 
 namespace lens {
@@ -68,6 +69,71 @@ void ItemModel::filter(const QString &name,ItemFilter filter,int volume) {
 
 void ItemModel::apply(ItemRows rows) {
     setReport(report,std::move(rows),ascending,metric);
+}
+
+ItemTotals ItemModel::selectedTotals(const QItemSelection &selection) const {
+    if (!report || selection.isEmpty()) return {};
+    // Iterate row ranges, avoiding a QModelIndex for every cell on Ctrl+A.
+    std::vector<Id> ids;
+    for (const auto &range:selection) {
+        if (!range.isValid() || range.left()!=0) continue;
+        const auto parent=range.parent();
+        const auto siblings=rows(parent.isValid()?Id(parent.internalId()):none);
+        if (size_t(range.bottom())>=siblings.size()) continue;
+        if (range.top()==0 && size_t(range.height())==siblings.size()) {
+            if (selection.size()==1) {
+                if (!parent.isValid() && result.flat) return result.totals;
+                return ItemTotals::measure(*report,siblings);
+            }
+            ids.insert(ids.end(),siblings.begin(),siblings.end());
+        } else {
+            for (int row=range.top();row<=range.bottom();++row)
+                ids.push_back(siblings[report->sortedRow(siblings,row,metric,ascending)]);
+        }
+    }
+    return ItemTotals::measure(*report,ids);
+}
+
+namespace {
+QString measurement(const ItemTotals &t,bool apparent,std::optional<SizeFormat> format) {
+    const auto value=apparent?t.apparent:t.allocated;
+    const auto missing=apparent?t.missingLengths:t.missingBlocks;
+    if (value==unknownSize || (missing && missing==t.independent()))
+        return format?QStringLiteral("—"):QStringLiteral("Unavailable");
+    const auto prefix=missing || t.partial?(format?"≥ ":"At least "):"";
+    return prefix+(format?amount(value,*format):number(value)+" bytes");
+}
+}
+
+QString ItemTotals::summary(SizeFormat format,bool selection,bool compact) const {
+    const auto title=selection?number(count())+" selected":QStringLiteral("Results");
+    if (duplicates && !independent()) return title+"  ·  Already counted";
+    const auto allocatedSize=measurement(*this,false,format);
+    const auto apparentSize=measurement(*this,true,format);
+    if (compact) return title+"   "+allocatedSize+" alloc.  ·  "+apparentSize+" app.";
+    return title+"   "+allocatedSize+" allocated  ·  "+apparentSize+" apparent";
+}
+
+QString ItemTotals::breakdown() const {
+    QStringList parts;
+    if (files) parts<<number(files)+(files==1?" file":" files");
+    if (folders) parts<<number(folders)+(folders==1?" folder":" folders");
+    return parts.join("  ·  ");
+}
+
+QString ItemTotals::details(bool selection) const {
+    QStringList lines;
+    if (selection) lines<<breakdown();
+    else lines<<"Totals for the current results";
+    lines<<"Allocated  ·  "+measurement(*this,false,{})<<"Apparent  ·  "+measurement(*this,true,{});
+    if (folders) lines<<"A folder includes its contents, even when filtered or collapsed.";
+    if (covered) lines<<number(covered)+(covered==1?" row is":" rows are")+" already included in a counted folder.";
+    if (duplicates) lines<<number(duplicates)+(duplicates==1?" duplicate path adds":" duplicate paths add")+" no extra bytes.";
+    if (snapshots) lines<<"Snapshots are measured separately from live folders.";
+    if (partial || missingBlocks || missingLengths)
+        lines<<"≥ marks a lower bound. A dash means the size is unavailable.";
+    lines<<"Shared blocks can repeat. These totals do not predict space freed.";
+    return lines.join('\n');
 }
 
 QModelIndex ItemModel::forNode(Id id,int column) const {

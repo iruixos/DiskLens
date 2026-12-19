@@ -21,11 +21,11 @@
 
 DiskLens is a read-only desktop app for Linux. Explore a folder, a mounted drive or your whole system. Scan results stay in memory.
 
-[Download DiskLens 1.1.0 Beta 5](https://github.com/iruixos/DiskLens/releases/tag/beta-1.1.0-5) · [Quick start](#quick-start) · [Linux compatibility](#linux-compatibility) · [Upgrade](#trying-the-beta) · [Release notes](CHANGELOG.md#110beta5) · [Build from source](#building-from-source)
+[Download DiskLens 1.1.0 Beta 6](https://github.com/iruixos/DiskLens/releases/tag/beta-1.1.0-6) · [Quick start](#quick-start) · [Linux compatibility](#linux-compatibility) · [Upgrade](#trying-the-beta) · [Release notes](CHANGELOG.md#110beta6) · [Build from source](#building-from-source)
 
 ## Quick start
 
-1. Download **`DiskLens-1.1.0beta5-x86_64.AppImage`** and its `.sha256` file from the same release. [Verify and run the AppImage](#running-the-appimage) as your regular user.
+1. Download **`DiskLens-1.1.0beta6-x86_64.AppImage`** and its `.sha256` file from the same release. [Verify and run the AppImage](#running-the-appimage) as your regular user.
 2. On **Ready to scan**, choose **Scan target → Home** for a first look at your files. Or leave **All drives** selected to scan mounted internal drives. External drives and Btrfs snapshots are opt-in.
 3. Select **Start scan**. Follow a large folder into **Drive tree** or zoom into the **Storage map**. Select **Rescan & compare** to see [what changed](#comparing-two-scans).
 
@@ -35,6 +35,7 @@ DiskLens is a read-only desktop app for Linux. Explore a folder, a mounted drive
 | --- | --- |
 | Show or hide drives and mounts after scanning | [Drives in the results toolbar](#showing-and-hiding-drives) |
 | Find large files, filter by date or narrow results by type | [All items → Filters](#filtering-results) and [File types](docs/file-types.png) |
+| Total a selection of files and folders | [Results and selection sizes](#results-and-selection-sizes) |
 | Understand why a file’s size and disk usage differ | [Allocated and apparent sizes](#comparing-allocated-and-apparent-sizes) |
 | See the biggest folders and files side by side | [Overview](#directory-ranking-modes) and [Top 20](docs/top20.png) |
 | Change the theme, progress animation or scan speed | [Settings](#settings) |
@@ -43,17 +44,19 @@ DiskLens is a read-only desktop app for Linux. Explore a folder, a mounted drive
 
 ## Trying the beta
 
-**This branch contains DiskLens 1.1.0 Beta 5** (`beta-1.1.0-5`). The beta and stable AppImages share saved preferences. Each window keeps its scan results and visible drives and mounts in memory.
+**This branch contains DiskLens 1.1.0 Beta 6** (`beta-1.1.0-6`). The beta and stable AppImages share saved preferences. Each window keeps its scan results and visible drives and mounts in memory.
+
+**New in Beta 6** — [Settings → Themes](#choosing-a-theme) adds five choices, including The Developer with custom highlights. In [All items](#results-and-selection-sizes), select several rows to compare their size with all matching results.
 
 To receive the beta on a writable **1.0.0** AppImage after publication, select the version in the footer, enable **Include pre-releases** and choose **Check for updates**. Finish reviewing the scan before choosing **Restart & install**. DiskLens reopens in standard mode with the version and release notes.
 
 **To return to stable**, select the version in the footer and choose **Choose version… → Latest stable**. If the stable release is older, select **Prepare downgrade**, then **Restart & downgrade**. [See how version switching works](#choosing-an-appimage-version). You can also [download stable directly](https://github.com/iruixos/DiskLens/releases/latest).
 
-The **1.0.0 admin helper remains compatible**. The optional 1.1.0beta5 helper adds per-mount detail for condensed scans. Home offers the matching package under **Review update…**. Installing the AppImage leaves the system helper in place. Bazzite and Fedora Atomic activate a staged helper upgrade after a system restart.
+The **1.0.0 admin helper remains compatible**. The optional 1.1.0beta6 helper adds per-mount detail for condensed scans. Home offers the matching package under **Review update…**. Installing the AppImage leaves the system helper in place. Bazzite and Fedora Atomic activate a staged helper upgrade after a system restart.
 
 ## Using DiskLens
 
-Local builds are grouped by version under `dist/`. For 1.1.0beta5, run the [AppImage](#running-the-appimage) commands from `dist/1.1.0beta5/`. If you downloaded the files separately, use your download folder.
+Local builds are grouped by version under `dist/`. For 1.1.0beta6, run the [AppImage](#running-the-appimage) commands from `dist/1.1.0beta6/`. If you downloaded the files separately, use your download folder.
 
 1. Open DiskLens as your normal desktop user. Choose any options before selecting **Start scan**. With **All drives**, the **Space used** card shows filesystem usage and capacity. When you choose specific drives, mounts, Home or a folder, it shows the space counted inside your selection. The other cards show the directories, files and skipped entries encountered by the scan. You can **Pause** and **Resume** a scan, or press **Stop** to inspect partial results.
 2. On **Overview**, expand a drive to inspect its mounts. Choose **Allocated** or **Apparent** above the lists to change the [ranking measurement](#comparing-allocated-and-apparent-sizes). Use the [menu beside Directories](#directory-ranking-modes) to change how folders are ranked. Choose **Top 5** (the default), **Top 10** or **Top 20** to change both lists instantly. Each list scrolls independently when space is tight. DiskLens remembers this choice when preference storage is enabled. Select a result to reveal it in **Drive tree**. The bars compare each entry to the largest in its group.
@@ -193,11 +196,12 @@ Each card shows the usage of the whole mounted filesystems in the report. When y
 
 Click the **gear** on **Ready to scan** or beside **Rescan**. Choose **Save settings** to apply the entire window. **Cancel** or Escape discards pending edits, including **Restore defaults**. Resetting to defaults preserves your choice about storing preferences. Settings never starts a scan. Installing the optional helper has a separate confirmation.
 
-![Appearance with seven themes, a live Circular preview, reduced motion and interface size](docs/settings.png)
+![DiskLens settings with a dedicated Themes page and twelve previews](docs/settings-themes.png)
 
 | Section | What you can change |
 | --- | --- |
-| [Appearance](docs/settings.png) | [Choose a theme](#choosing-a-theme) and [preview a scan indicator](#choosing-a-progress-indicator). **Reduce motion** keeps the indicator and footer cube still. Counts, time and rate continue updating. Interface size ranges from 80% to 150% of the desktop scale and applies next launch. |
+| [Appearance](docs/settings.png) | See your current theme, **Browse themes…** or [preview a scan indicator](#choosing-a-progress-indicator). **Reduce motion** keeps the indicator and footer cube still. Counts, time and rate continue updating. Interface size ranges from 80% to 150% of the desktop scale and applies next launch. |
+| [Themes](docs/settings-themes.png) | [Choose a theme](#choosing-a-theme) or change the highlight colour for The Developer. |
 | [Scanning](docs/settings-scanning.png) | Select a [profile](#choosing-a-scan-profile) for the next manual scan. **Admin helper…** opens the helper controls on About. |
 | [Dashboard](docs/settings-dashboard.png) | Choose Top 5, 10 or 20 and the first tab for a new report. A rescan of the same target in the same mode preserves your current tab and navigation. |
 | [Display](docs/settings-display.png) | Choose binary units (KiB, MiB, GiB) or decimal units (kB, MB, GB), automatic precision or 0–2 decimal places, and whether to show **% of parent** in Drive tree. Changes apply to the open report immediately after saving. |
@@ -209,7 +213,7 @@ If the window is too large for your display, launch with `--system-scale` once, 
 
 #### Choosing a theme
 
-Open **Settings → Appearance** between scans. Click a preview or use Tab to focus the selected theme. Left and Right step through the choices. Home and End jump to the first and last. A checkmark identifies the selection, and the keyboard focus underlines its name.
+Open **Settings → Themes** between scans. You can also choose **Browse themes…** from Appearance. Click a preview or use Tab to focus the selected theme. The arrow keys move through the grid. Home and End jump to the first and last choices. A checkmark identifies the selection, and the keyboard focus underlines its name.
 
 Choose **Save settings** to keep the theme. **Cancel**, Escape and the window close button bring back your starting theme. **Restore defaults** previews iruixos Dark along with the other defaults. You can cancel that change too.
 
@@ -222,12 +226,23 @@ Choose **Save settings** to keep the theme. **Cancel**, Escape and the window cl
 | Ultraviolet | [Violet scan dial and progress readings](docs/theme-ultraviolet.png) |
 | High Contrast | [Black background, bright boundaries and a labelled admin badge](docs/theme-contrast.png) |
 | iruixos Light | [Light drive tree with dark labels](docs/theme-light.png) |
+| Atlas | [Contour lines on warm paper](docs/theme-atlas.png) |
+| Aurora | [Northern lights over navy panels](docs/theme-aurora.png) |
+| Graphite | [Lime highlights and precision markings](docs/theme-graphite.png) |
+| Sea Glass | [Pale blue and green facets](docs/theme-sea-glass.png) |
+| The Developer | [Square controls, dark slate panels and a terminal header](docs/theme-developer.png) |
+
+**Custom highlights** are exclusive to **The Developer**. Open **Highlight colour** below the previews and select one of 12 swatches, or type six hexadecimal digits with an optional `#`. Try `#3E81F6` for Electric Blue. The original swatch stays visible while DiskLens lightens dark colours when needed to keep text legible. **Use default** restores Amber Gold (`#FFC440`).
+
+![The Developer highlight picker with Amber Gold selected and a custom hex field](docs/developer-highlight.png)
+
+Choose **Use colour** to return to Themes and **Save settings** to keep the change. Cancelling the colour dialog restores the previous highlight. Cancelling Settings also undoes any colour you just accepted. Switching to another theme keeps your choice for the next time you use The Developer.
 
 The header, in-app icons, charts and scan indicators follow the theme immediately. The desktop launcher keeps the original package icon. During a scan, the gear offers only [progress indicator choices](#choosing-a-progress-indicator).
 
 #### Preferences and older versions
 
-The first time you save a theme other than iruixos Dark, DiskLens adds a short `DiskLens.theme.v1` record to its existing settings file. Earlier builds cannot read this extended file. They use their defaults and leave the file intact. Reverting to iruixos Dark resets the theme value and keeps the record. To try the new themes without extending an older file, preview them and choose **Cancel**.
+The seven original themes with the default highlight use the original `DiskLens.theme.v1` record. Saving a new theme or a custom highlight uses `DL.theme.2` in the same space. Older builds, including 1.0.0 and Beta 5, use session defaults and leave the file intact when they encounter that record. To share preferences with those builds again, select **The Developer → Highlight colour → Use default → Use colour**, choose one of the original seven themes and save. Previewing and cancelling leaves the file unchanged.
 
 DiskLens keeps its preferences in `$XDG_CONFIG_HOME/iruixos-disklens.conf`, normally `~/.config/iruixos-disklens.conf`. Upgrading retains the existing animation and any saved scan profile and custom pacing. The AppImage and native build share the file. **Remember desktop preferences on this device** is on by default. Turning it off and saving resets the stored values and keeps only the opt-out. Other changes last until you close this window. If the file is unavailable, use **Apply for session**. Interface size needs writable storage.
 
@@ -258,7 +273,7 @@ DiskLens checks local version information in the background at launch, when you 
 Open **Scan target** from the start screen or beside **Rescan** after a scan finishes or stops. In a narrow results window, look for the folder button. The **Home** tab inside this picker selects your Linux home folder. The house button in the main window opens [scan setup](#returning-home). To open the picker directly on launch, use the following command or add `--choose-target` to the native launcher. **Cancel** returns to the screen you came from without scanning.
 
 ```sh
-./DiskLens-1.1.0beta5-x86_64.AppImage --choose-target
+./DiskLens-1.1.0beta6-x86_64.AppImage --choose-target
 ```
 
 | Tab | What DiskLens scans |
@@ -376,7 +391,7 @@ You can choose **Admin mode** before your first scan or after a standard scan sk
 
 #### Installing the admin helper
 
-**The AppImage is enough.** The 1.1.0beta5 AppImage and native x86-64 release carry all three helper packages. DiskLens selects one using the host distribution and package tools. Standard scans and power protection work without a helper.
+**The AppImage is enough.** The 1.1.0beta6 AppImage and native x86-64 release carry all three helper packages. DiskLens selects one using the host distribution and package tools. Standard scans and power protection work without a helper.
 
 1. Open **Settings → About → Install admin helper…**. **Settings → Scanning → Admin helper…** leads to the same page. For an older installed helper, choose **Update admin helper…** or **Review update…** on [Home](#admin-helper-updates-on-home).
 2. Review the package, version and command. Choose **Install here** or **Update here**. Use **Yes** or **No** when prompted. Your desktop handles authorization. DiskLens has no password field.
@@ -428,33 +443,33 @@ For **All drives**, helpers 0.5.3 through 0.5.6 still support **Include snapshot
 
 #### Standalone helper packages
 
-For a manual installation, download **only** the matching package and its `.sha256` file from the same trusted release. Open a terminal in their folder. Review the command for your distribution. The install runs only if the checksum matches. Each helper package has version `1.1.0beta5-1`.
+For a manual installation, download **only** the matching package and its `.sha256` file from the same trusted release. Open a terminal in their folder. Review the command for your distribution. The install runs only if the checksum matches. Each helper package has version `1.1.0beta6-1`.
 
 **Arch Linux and CachyOS**
 
 ```sh
-file=disklens-admin-1.1.0beta5-1-x86_64.pkg.tar.zst
+file=disklens-admin-1.1.0beta6-1-x86_64.pkg.tar.zst
 sha256sum -c "$file.sha256" && sudo pacman -U --needed "./$file"
 ```
 
 **Debian, Ubuntu and Linux Mint**
 
 ```sh
-file=disklens-admin_1.1.0beta5-1_amd64.deb
+file=disklens-admin_1.1.0beta6-1_amd64.deb
 sha256sum -c "$file.sha256" && sudo dpkg --refuse-downgrade --install "./$file"
 ```
 
 **Fedora with DNF 5**
 
 ```sh
-file=disklens-admin-1.1.0beta5-1.x86_64.rpm
+file=disklens-admin-1.1.0beta6-1.x86_64.rpm
 sha256sum -c "$file.sha256" && sudo dnf '--disablerepo=*' install --no-allow-downgrade "./$file"
 ```
 
 **Bazzite and Fedora Atomic**
 
 ```sh
-file=disklens-admin-1.1.0beta5-1.x86_64.rpm
+file=disklens-admin-1.1.0beta6-1.x86_64.rpm
 sha256sum -c "$file.sha256" && sudo rpm-ostree install --cache-only "./$file"
 ```
 
@@ -515,6 +530,20 @@ The footer shows the version and links to [iruixos.com](https://iruixos.com). Th
 Advanced filters list each matching row separately. The [compact layout](docs/filters-compact.png) keeps the active filters visible. Hover over a shortened summary for the full list. The scan totals above the list stay unchanged. **Indexed only** means some items contributed to the scan totals without retaining searchable rows. Scan a smaller target for more detail.
 
 These filters use the metadata in memory. They do not read file contents, initiate another scan or save search terms to preferences. A rescan of the same target reapplies compatible filters. Switching off snapshots for the next scan clears any snapshot-only selection. If the next report has no file lengths, DiskLens clears apparent bounds and keeps the other compatible filters.
+
+### Results and selection sizes
+
+The bar below **All items** shows the allocated and apparent sizes of your current results. Adjust the search, filters or visible mounts to narrow the total. The summary above the table still describes the scan on the visible drives.
+
+![Four results totalling 44 GiB, with two selected files totalling 28 GiB](docs/selected-items.png)
+
+- **Ctrl-click** to add or remove individual rows. **Shift-click** selects a range. **Ctrl+A** selects the rows in the current view. The second total shows the selection alongside all results.
+- **Clear** or **Esc** clears the selection and keeps the search. **Clear all** removes the filters. **Open location** and **Show in tree** require one selected row.
+- Sorting preserves selected items. Replacing the result set clears a group selection. DiskLens can restore a single path after a rescan.
+
+Hover over a total for exact byte counts. Folder sizes include their contents even if a filter hides some children. Selecting a folder and a child counts the child once. A hard link marked as already counted adds no extra bytes. Snapshot roots have their own sizes, separate from the live folder. Shared blocks can repeat, so totals cannot predict how much space a deletion would free.
+
+**≥** marks a lower bound and **—** means the measurement is unavailable. With **Indexed only**, totals use retained rows. A retained folder can include unlisted content.
 
 ### Finding an item
 
@@ -635,9 +664,9 @@ For 1.0.0, a Debian 13.8 virtual machine with an X11 desktop and a local user se
 Put the AppImage and its matching SHA-256 file in the same directory. Verify the download, make the launcher executable if necessary, and run it as your normal desktop user.
 
 ```sh
-sha256sum -c DiskLens-1.1.0beta5-x86_64.AppImage.sha256
-chmod +x DiskLens-1.1.0beta5-x86_64.AppImage
-./DiskLens-1.1.0beta5-x86_64.AppImage
+sha256sum -c DiskLens-1.1.0beta6-x86_64.AppImage.sha256
+chmod +x DiskLens-1.1.0beta6-x86_64.AppImage
+./DiskLens-1.1.0beta6-x86_64.AppImage
 ```
 
 If you manage AppImages with Gear Lever, give it a copy of the AppImage to keep the original download alongside its checksum. Update the **iruixos DiskLens** entry. If you still see a separate **DiskLens** entry from before the rename, check that it points to the older AppImage before removing it in Gear Lever. The bundled helper is optional and requires a separate installation through [Settings](#installing-the-admin-helper).
@@ -660,7 +689,7 @@ Updates come from [GitHub Releases](https://github.com/iruixos/DiskLens/releases
 
 **Follow a download in the footer.** Starting with Beta 4, the version button shows the build being downloaded and the percentage received. Click it to see the same progress in the update window. Closing that window lets the download continue. At 100%, DiskLens verifies the file before offering a restart.
 
-![Footer showing DiskLens 1.1.0beta5 downloading at 29 percent](docs/update-footer.png)
+![Footer showing DiskLens 1.1.0beta6 downloading at 29 percent](docs/update-footer.png)
 
 After verification the installed version returns and pulses until you decide to install. **Reduce motion** uses a steady dot and underline. The restart dialog waits while DiskLens is minimized, another dialog is open, or a scan or authorization request is in progress. **Later** keeps the verified download. Select the version to return. Turning off **Include pre-releases** cancels the current preview offer and discards that pending preview. A normal quit leaves the installed version unchanged.
 
@@ -697,20 +726,20 @@ See [publishing, signature verification and recovery](UPDATES.md) for the releas
 Run this from a terminal in your desktop session. The dashboard should appear once, close on its own and print a line ending in `dashboard rendered`. The check skips preferences, starts no scan and requests no administrator access.
 
 ```sh
-./DiskLens-1.1.0beta5-x86_64.AppImage --check-compatibility
+./DiskLens-1.1.0beta6-x86_64.AppImage --check-compatibility
 ```
 
 If the launcher reports a FUSE error, try the same image with temporary extraction. To open DiskLens normally this way, omit the final `--check-compatibility` flag.
 
 ```sh
-./DiskLens-1.1.0beta5-x86_64.AppImage --appimage-extract-and-run --check-compatibility
+./DiskLens-1.1.0beta6-x86_64.AppImage --appimage-extract-and-run --check-compatibility
 ```
 
 The helper field reports the selected package manager and setup path. This check does not install a package, request authorization or test a protected scan. The platform field reports `wayland` or `xcb` (X11 or XWayland). On a machine without a display, `QT_QPA_PLATFORM=offscreen` checks rendering in memory only. If the check fails, include its terminal output and your distribution and desktop versions in a bug report. You can omit personal information and paths. `--version` alone skips the display and protection checks.
 
 ## Running the native Linux build
 
-The 1.1.0beta5 native package targets x86-64 Linux. It uses system Qt 6.8 or newer (Widgets, D-Bus, SVG and your desktop platform plugin), libSM, libICE, libseccomp, glibc 2.38 or newer and a libstdc++ providing `GLIBCXX_3.4.31`. The kernel must allow Landlock ABI 3 or newer and seccomp filters. The desktop program runs directly. You can optionally install the bundled administrator helper from Settings on the [supported distributions](#installing-the-admin-helper).
+The 1.1.0beta6 native package targets x86-64 Linux. It uses system Qt 6.8 or newer (Widgets, D-Bus, SVG and your desktop platform plugin), libSM, libICE, libseccomp, glibc 2.38 or newer and a libstdc++ providing `GLIBCXX_3.4.31`. The kernel must allow Landlock ABI 3 or newer and seccomp filters. The desktop program runs directly. You can optionally install the bundled administrator helper from Settings on the [supported distributions](#installing-the-admin-helper).
 
 Extract the native archive and run the executable from the extracted directory.
 
@@ -745,7 +774,7 @@ If Qt's resource compiler is installed in a different directory, pass `RCC=/path
 `make release` runs the tests and packages the native executable, an archive with documentation and the source ZIP. Each packaging command updates `dist/<version>/SHA256SUMS` using the version reported by `build/disklens`. To verify the current build from the project root, run the following command.
 
 ```sh
-(cd dist/1.1.0beta5 && sha256sum -c SHA256SUMS)
+(cd dist/1.1.0beta6 && sha256sum -c SHA256SUMS)
 ```
 
 The desktop entry and icon in `assets/` are available to distribution packagers.
@@ -779,7 +808,7 @@ From a fresh DiskLens source tree on the Arch host, build and verify the release
 ```sh
 DEBIAN_ROOT="$HOME/.cache/disklens-debian13" PORTABLE_JOBS=3 make -j3 portable
 python3 -B packaging/appimage/component_sources.py --cache "$HOME/.cache/disklens-sources" --fetch
-(cd dist/1.1.0beta5 && sha256sum -c SHA256SUMS)
+(cd dist/1.1.0beta6 && sha256sum -c SHA256SUMS)
 make test-release
 ```
 
@@ -802,7 +831,7 @@ CXXFLAGS='-O2 -g0 -march=x86-64 -mtune=generic' make -j3 PORTABLE=1 appimage
 For other trusted library sets, provide directories containing matching copies of `ld-linux-x86-64.so.2`, `libc.so.6` and `libm.so.6`. Include that system’s graphics and Fontconfig libraries to test them too.
 
 ```sh
-image=dist/1.1.0beta5/DiskLens-1.1.0beta5-x86_64.AppImage
+image=dist/1.1.0beta6/DiskLens-1.1.0beta6-x86_64.AppImage
 python3 -B tests/compatibility.py "$image" /path/to/runtime/lib/x86_64-linux-gnu
 ```
 

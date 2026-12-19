@@ -40,7 +40,7 @@ class TypeView;
 class ChangeView;
 class Comparison;
 class DriveDashboard;
-inline constexpr auto version="1.1.0beta5";
+inline constexpr auto version="1.1.0beta6";
 inline constexpr int packageRevision=1;
 using SystemCall=std::function<QDBusPendingCall(const QDBusMessage &)>;
 class Window : public QWidget {
@@ -95,6 +95,10 @@ class Window : public QWidget {
     AdvancedFilters advanced;
     QPushButton *filterButton,*clearFilters;
     QLabel *filterSummary;
+    QLabel *resultTotal,*selectionTotal;
+    QPushButton *clearSelection;
+    bool totalsPending=false;
+    ItemTotals selectedItems;
     DriveDashboard *dashboard;
     QLabel *rankNote;
     QStackedWidget *pages;
@@ -119,6 +123,8 @@ class Window : public QWidget {
     void showRanks(bool directoriesOnly=false);
     QWidget *driveTree();
     QWidget *itemActions(QTreeView *view);
+    QWidget *itemTotalBar();
+    void refreshItemTotals();
     bool canOpen(Id id) const;
     QString locationAction(Id id) const;
     void reveal(Id id);

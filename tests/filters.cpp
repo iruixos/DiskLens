@@ -39,6 +39,58 @@ void limits() {
     assert(f.error().isEmpty() && f.suffixes()==QStringList({".tar.GZ",".gz",".bin"}));
 }
 
+void totals() {
+    Report r;
+    r.volumes={{1,"/","/dev/test","btrfs","/"}};
+    r.perVolume.resize(1);
+    const auto root=r.add("/",none,0,0,Root|Directory,0,0);
+    const auto a=r.add("Media",root,0,10,Directory,0,0);
+    const auto b=r.add("Media cache",a,0,2,Directory,0,0);
+    const auto file=r.add("Media.bin",b,0,40,0,0,400);
+    const auto link=r.add("second.bin",a,0,40,Duplicate,0,400);
+    const auto snap=r.add("History",b,0,1,Directory|SnapshotRoot|InSnapshot,0,0);
+    const auto old=r.add("Media.bin",snap,0,50,InSnapshot,0,500);
+    for (int i=0;i<40;++i) r.add("small-"+std::to_string(i),b,0,1,0,0,2);
+    Progress p;
+    rankMetadata(r,p,{});
+    auto measure=[&](std::initializer_list<Id> ids){return ItemTotals::measure(r,ids);};
+    const auto selection=measure({file,a,b,old,link});
+    assert(selection.files==3 && selection.folders==2 && selection.independent()==2);
+    assert(selection.covered==2 && selection.duplicates==1 && selection.snapshots);
+    assert(selection.allocated==142 && selection.apparent==980);
+    assert(measure({a}).allocated==92 && measure({snap,old}).allocated==51);
+    assert(measure({a,snap,old}).allocated==143 && measure({link}).allocated==0);
+    assert(measure({link}).summary({},true).contains("Already counted"));
+    assert(selection.details(true).contains("2 rows") && selection.details(true).contains("1 duplicate"));
+    auto grouped=ItemModel::collect(r,{},ItemModel::All,-1).totals;
+    assert(grouped.allocated==143 && grouped.apparent==980);
+    assert(ItemModel::collect(r,"Media",ItemModel::All,-1).totals.allocated==143);
+    assert(ItemModel::collect(r,"History",ItemModel::All,-1).totals.allocated==51);
+    assert(ItemModel::collect(r,"*.bin",ItemModel::Files,-1).totals.apparent==900);
+    ItemFilter filter=ItemModel::All;
+    filter.advanced.hidden=F::Exclude;
+    auto flat=ItemModel::collect(r,{},filter,-1).totals;
+    assert(flat.count()==46 && flat.covered==43 && flat.duplicates==1);
+    assert(flat.allocated==143 && flat.apparent==980);
+    filter.advanced.source=F::Live;
+    assert(ItemModel::collect(r,{},filter,-1).totals.allocated==92);
+    filter.advanced.source=F::Snapshots;
+    assert(ItemModel::collect(r,{},filter,-1).totals.apparent==500);
+    // Handle incomplete and overflowing measurements independently.
+    r.items[old].flags|=Partial;
+    r.items[file].apparent=unknownSize;
+    const auto partial=measure({file,old});
+    assert(partial.missingBlocks==1 && partial.missingLengths==1);
+    assert(partial.summary({},true).contains("≥ 40 B") && partial.summary({},true).contains("≥ 500 B"));
+    assert(measure({old}).summary({},true).contains("— allocated"));
+    assert(measure({file}).summary({},true).contains("— apparent"));
+    r.items[file].apparent=unknownSize-1;
+    assert(measure({file,old}).summary({},true).contains("— apparent"));
+    std::stop_source cancelled;
+    cancelled.request_stop();
+    assert(!ItemTotals::measure(r,r.order,cancelled.get_token()).count());
+}
+
 void dateRanges(QDate day) {
     Report r;
     r.volumes.push_back({7,"/test","/dev/test","ext4","/"});
@@ -197,6 +249,7 @@ template<class Predicate> void waitFor(Predicate done) {
 
 void testFilters(const Inventory &drives,void (*preview)(QWidget &)) {
     limits();
+    totals();
     for (auto day:{QDate(1961,5,1),QDate(2026,3,8),QDate(2026,11,1)}) dateRanges(day);
     auto inventory=drives;
     inventory.volumes[0].path="Filters";
@@ -279,6 +332,41 @@ void testFilters(const Inventory &drives,void (*preview)(QWidget &)) {
     assert(model->index(0,0).data()=="Northern Lights 01.mkv");
     rows->setCurrentIndex(model->index(1,0));
     preview(w);
+    auto total=w.findChild<QLabel*>("resultTotal");
+    auto selected=w.findChild<QLabel*>("selectionTotal");
+    auto reset=w.findChild<QPushButton*>("clearSelection");
+    auto open=w.findChild<QPushButton*>("openItem");
+    auto show=w.findChild<QPushButton*>("showTree");
+    assert(total->isVisible() && total->text().contains("allocated") && total->text().contains("apparent"));
+    const auto all=total->text();
+    assert(selected->text().startsWith("1 selected") && reset->isEnabled());
+    auto click=[&](int row,Qt::KeyboardModifiers mods) {
+        const auto idx=model->index(row,0);
+        rows->scrollTo(idx);
+        QApplication::processEvents();
+        QTest::mouseClick(rows->viewport(),Qt::LeftButton,mods,rows->visualRect(idx).center());
+    };
+    click(0,Qt::NoModifier);
+    click(2,Qt::ShiftModifier);
+    assert(selected->text().startsWith("3 selected") && !open->isEnabled() && !show->isEnabled());
+    assert(total->text()==all && selected->toolTip().contains("3 files"));
+    click(1,Qt::ControlModifier);
+    assert(selected->text().startsWith("2 selected") && !singleSelection(rows).isValid());
+    auto subtotal=selected->text();
+    preview(w);
+    model->sortBy(ItemModel::Size);
+    assert(total->text()==all && selected->text()==subtotal);
+    model->sortBy(ItemModel::Size);
+    click(2,Qt::ControlModifier);
+    assert(singleSelection(rows).data()=="Northern Lights 01.mkv" && open->isEnabled() && show->isEnabled());
+    QTest::keyClick(rows,Qt::Key_A,Qt::ControlModifier);
+    assert(selected->text().startsWith("4 selected") && selected->text().section("selected",1)==all.section("Results",1));
+    QTest::keyClick(rows,Qt::Key_Escape);
+    assert(!open->isEnabled() && !reset->isEnabled() && selected->text().contains("Shift"));
+    click(1,Qt::NoModifier);
+    reset->click();
+    assert(!show->isEnabled() && !rows->selectionModel()->hasSelection());
+    rows->setCurrentIndex(model->index(1,0));
     w.findChild<QPushButton*>("home")->click();
     w.findChild<QPushButton*>("backToResults")->click();
     assert(scans==1 && model->rowCount()==4 && clear->isVisible());
@@ -318,6 +406,7 @@ void testFilters(const Inventory &drives,void (*preview)(QWidget &)) {
     assert(count->text()=="1 result" && summary->text().contains("2001"));
     clear->click();
     QApplication::processEvents();
+    assert(!reset->isEnabled() && !selected->text().contains("selected") && total->text()!=all);
     assert(search->text().isEmpty() && volume->currentIndex()==0 && kind->currentIndex()==ItemModel::All);
     assert(!clear->isVisible() && !summary->isVisible() && rows->rootIsDecorated() && scans==2);
     assert(summary->text().isEmpty() && summary->toolTip().isEmpty());

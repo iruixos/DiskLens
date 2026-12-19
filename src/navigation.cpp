@@ -27,6 +27,13 @@ void restoreView(const Navigation::View &state,QTreeView *view,const Model &mode
 }
 }
 
+QModelIndex singleSelection(QTreeView *view) {
+    const auto ranges=view->selectionModel()->selection();
+    if (ranges.size()!=1 || ranges.front().height()!=1) return {};
+    const auto current=view->currentIndex();
+    return ranges.front().contains(current)?current:QModelIndex(ranges.front().topLeft());
+}
+
 void Navigation::remember(const Report &r,QTreeView *tree,const QSet<Id> &branches,
                           QTreeView *items,const QSet<Id> &folders,bool sameReport,Id mapParent,Id mapItem) {
     saved=true;
@@ -43,8 +50,8 @@ void Navigation::remember(const Report &r,QTreeView *tree,const QSet<Id> &branch
     auto capture=[&](View &state,QTreeView *view,const QSet<Id> &expanded) {
         for (Id id:expanded)
             if (auto b=bookmark(id)) state.expanded.push_back(std::move(*b));
-        const auto selected=view->currentIndex();
-        if (selected.isValid() && view->selectionModel()->hasSelection()) {
+        const auto selected=singleSelection(view);
+        if (selected.isValid()) {
             state.selected=bookmark(selected.internalId());
             state.column=selected.column();
         }
