@@ -235,10 +235,11 @@ void DriveDashboard::step(int delta) {
     expanded=-1;
     refresh();
 }
-void DriveDashboard::setReport(const Report *next,SizeFormat sizes,const std::string &open) {
+void DriveDashboard::setReport(const Report *next,SizeFormat sizes,const std::string &open,const DriveFilter &scope) {
     report=next;
     format=sizes;
     groups=report?groupDrives(*report):std::vector<DriveGroup>{};
+    if (scope) std::erase_if(groups,[&](const DriveGroup &g){return scope->hidden.contains(g.key);});
     first=0;
     expanded=-1;
     for (int i=0;i<int(groups.size());++i)

@@ -269,9 +269,12 @@ ChangeSelection ChangeView::selection() const {
             Comparison::Filter(filter->currentIndex())};
 }
 
-const Comparison::Group &ChangeView::selectedGroup() const {
+const Comparison::Group &ChangeView::selectedGroup() {
     auto choice=selection();
-    return comparison->group(choice.history,choice.files,choice.metric);
+    const auto &full=comparison->group(choice.history,choice.files,choice.metric);
+    if (!driveScope) return full;
+    if (filtered.source!=&full) filtered=comparison->select(*report,full,*driveScope);
+    return filtered;
 }
 
 void ChangeView::setFormat(SizeFormat sizes) {
@@ -284,8 +287,10 @@ void ChangeView::setFormat(SizeFormat sizes) {
     }
 }
 
-void ChangeView::setReport(const Report *r,const Comparison *c,ChangeSelection restore) {
+void ChangeView::setReport(const Report *r,const Comparison *c,ChangeSelection restore,DriveFilter drives) {
     model->reset(nullptr,nullptr,nullptr,{});
+    filtered={};
+    driveScope=std::move(drives);
     report=r;
     comparison=c;
     for (auto field:{title,explanation,period,net,coverage,path,empty,tip}) {
@@ -341,7 +346,12 @@ void ChangeView::setReport(const Report *r,const Comparison *c,ChangeSelection r
     metric->setEnabled(c->apparent);
     metric->setToolTip(c->apparent?"Allocated blocks or apparent file lengths":"Both scans need a helper that reports file lengths.");
     if (!restore.chosen) {
-        const auto changed=[&](bool history,bool files){return c->group(history,files,SizeMetric::Allocated).changed;};
+        const auto changed=[&](bool history,bool files){
+            const auto &g=c->group(history,files,SizeMetric::Allocated);
+            if (!driveScope) return g.changed!=0;
+            return std::any_of(g.rows.begin(),g.rows.begin()+g.changed,
+                               [&](auto row){return c->includes(*r,row,*driveScope);});
+        };
         restore.history=c->snapshots && !changed(false,false) && !changed(false,true) &&
                         (changed(true,false) || changed(true,true));
         restore.files=!changed(restore.history,false) && changed(restore.history,true);
@@ -359,19 +369,21 @@ void ChangeView::populate() {
     const auto choice=selection();
     const auto &group=selectedGroup();
     model->reset(report,comparison,&group,choice);
-    const auto totals=comparison->totals(choice.history,choice.metric);
+    const auto totals=comparison->totals(choice.history,choice.metric,driveScope);
     if (totals) {
         net->setText(QString("%1 total   ").arg(choice.history?"Snapshot":"Live")+delta(*totals,model->format));
         theme::tone(net,totals->now==totals->before?"":totals->now>totals->before?"folder":"good");
-        net->setToolTip(number(totals->before)+" bytes → "+number(totals->now)+" bytes across the whole scope.");
+        net->setToolTip(number(totals->before)+" bytes → "+number(totals->now)+
+                        (driveScope?" bytes across visible drives in both scans.":" bytes across the whole scope."));
     } else {
         theme::tone(net,{});
         net->setText("Total unavailable");
         net->setToolTip("A complete total couldn’t be measured for both scans.");
     }
     QStringList limits;
-    if (comparison->partial) limits<<"partial coverage";
-    if (comparison->condensed) limits<<"condensed list";
+    const auto selected=comparison->coverage(driveScope);
+    if (selected.partial) limits<<"partial coverage";
+    if (selected.condensed) limits<<"condensed list";
     if (comparison->uncertainSnapshots) limits<<"uncertain snapshot boundaries";
     if (group.missingLengths) limits<<"missing lengths";
     coverage->setVisible(!limits.isEmpty());

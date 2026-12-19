@@ -95,7 +95,7 @@ class TypeView::Ring final : public QWidget {
     double fraction(int row) const {
         if (!view.sum.bytes) return 0;
         const auto current=view.selection();
-        auto &scope=view.report->fileTypes.scopes[current.history];
+        auto &scope=view.stats().fileTypes.scopes[current.history];
         return double(scope[unsigned(view.order[row])].bytes)/view.sum.bytes;
     }
     int hit(QPointF pos) const {
@@ -167,10 +167,10 @@ class TypeView::Ring final : public QWidget {
             p.drawText(QRectF(-inner,y-18,2*inner,36),Qt::AlignCenter,value);
         };
         if (focus==FileType::Count) {
-            text(view.report->fileTypes.indexedOnly?"No indexed files":"No files",0,15,colors.secondary,QFont::Medium);
+            text(view.stats().fileTypes.indexedOnly?"No indexed files":"No files",0,15,colors.secondary,QFont::Medium);
             return;
         }
-        const auto &t=view.report->fileTypes.scopes[chosen.history][unsigned(focus)];
+        const auto &t=view.stats().fileTypes.scopes[chosen.history][unsigned(focus)];
         const double gap=std::clamp(r*.21,21.,32.);
         text(typeName(focus),-gap,15,colour(focus),QFont::DemiBold);
         text(amount(t.bytes,view.format),0,std::clamp(int(r*.19),18,30),colors.ink,QFont::DemiBold);
@@ -287,11 +287,13 @@ FileSelection TypeView::selection() const {
     return {selected[history],history};
 }
 
-void TypeView::setReport(const Report *r,SizeFormat sizes,FileSelection restore) {
+void TypeView::setReport(const Report *r,SizeFormat sizes,FileSelection restore,DriveFilter drives) {
     report=r;
+    driveScope=std::move(drives);
     format=sizes;
     selected.fill(FileType::Count);
-    const bool snapshots=r && std::ranges::any_of(r->perVolume,[](const auto &v){return v.snapshotsIncluded;});
+    const bool snapshots=r && (driveScope?driveScope->snapshots:
+        std::ranges::any_of(r->perVolume,[](const auto &v){return v.snapshotsIncluded;}));
     QSignalBlocker block(scope);
     scope->setTabEnabled(1,snapshots);
     scope->setTabToolTip(1,snapshots?"File references in snapshots":"No snapshots in this report");
@@ -332,7 +334,7 @@ void TypeView::populate() {
         showButton->setText("Show files");
         return;
     }
-    const auto &types=report->fileTypes.scopes[history];
+    const auto &types=stats().fileTypes.scopes[history];
     for (unsigned i=0;i<types.size();++i) if (types[i].files) {
         order.push_back(FileType(i));
         sum.bytes+=types[i].bytes;
@@ -344,8 +346,8 @@ void TypeView::populate() {
         if (x.files!=y.files) return x.files>y.files;
         return typeName(a)<typeName(b);
     });
-    const bool limited=report->fileTypes.indexedOnly;
-    const auto qualifier=limited?"Indexed only  ·  ":report->partialTarget()?"Partial  ·  ":"";
+    const bool limited=stats().fileTypes.indexedOnly;
+    const auto qualifier=limited?"Indexed only  ·  ":(driveScope?driveScope->partial:report->partialTarget())?"Partial  ·  ":"";
     total->setText(qualifier+fileCount(sum.files)+"  ·  "+amount(sum.bytes,format)+(history?" referenced":" allocated"));
     total->setToolTip(number(sum.bytes)+" file bytes. Directory blocks are excluded.");
     ring->setAccessibleName(QString(history?"Snapshot":"Live")+" file sizes, "+total->text());
@@ -370,7 +372,7 @@ void TypeView::populate() {
     if (report->snapshotInfoUnavailable) notes<<"Some snapshots may be included in live totals.";
     if (limited) notes<<"Update the admin helper in Settings → About for full totals on the next scan.";
     else if (report->totalsOnly()) notes<<"Scan stopped before the file list was ready.";
-    else if (report->condensed()) notes<<"Totals include files omitted from the condensed list.";
+    else if (condensed()) notes<<"Totals include files omitted from the condensed list.";
     if (history) notes<<"Snapshot references can share blocks. Their sizes do not indicate recoverable space.";
     else if (notes.isEmpty()) notes<<"Based on file names only. Hard links count once. Directory blocks are excluded.";
     theme::tone(note,limited || report->snapshotInfoUnavailable?"warning":"");
@@ -381,18 +383,18 @@ void TypeView::populate() {
 void TypeView::updateDetails() {
     const auto current=selection();
     const auto type=current.type;
-    const bool condensed=report->condensed();
+    const bool condensed=this->condensed();
     showButton->setText(condensed?"Show indexed files":"Show files");
     if (!current.active()) {
-        details->setText(report->fileTypes.indexedOnly?"No file names available in this index.":"No files counted in this view.");
+        details->setText(stats().fileTypes.indexedOnly?"No file names available in this index.":"No files counted in this view.");
         examples->setText("Review the scan target and Scan details.");
         showButton->setEnabled(false);
         showButton->setToolTip({});
         return;
     }
     const auto index=unsigned(type);
-    const auto &t=report->fileTypes.scopes[current.history][index];
-    const auto count=condensed?report->indexedFiles[current.history][index]:t.files;
+    const auto &t=stats().fileTypes.scopes[current.history][index];
+    const auto count=condensed?stats().indexedFiles[current.history][index]:t.files;
     QString text=typeName(type)+"  ·  "+fileCount(t.files)+"  ·  "+number(t.bytes)+" bytes";
     if (count!=t.files) text+="  ·  "+number(count)+" indexed";
     details->setText(text);

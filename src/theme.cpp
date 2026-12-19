@@ -219,7 +219,16 @@ void apply(Theme id) {
     QPushButton:hover, QComboBox:hover, QLineEdit:hover { border-color:palette(link); }
     QPushButton:pressed { background:palette(highlight); }
     QPushButton#settings { padding:0px; }
-    QPushButton#target, QPushButton#profile, QPushButton#home { padding:10px 10px; }
+    QPushButton#target, QPushButton#profile, QPushButton#home, QPushButton#driveFilter { padding:10px 10px; }
+    QPushButton#driveFilter[tone="filtered"] { color:palette(link); background:palette(highlight); border-color:palette(link); }
+    QPushButton#driveFilter[tone="filtered"]:hover, QPushButton#driveFilter[tone="filtered"]:focus { border-color:palette(text); }
+    QLabel#visibleDriveCount { color:palette(link); font-weight:600; }
+    QTreeWidget#visibleDrives::item { height:44px; padding:0 10px; }
+    QTreeWidget#visibleDrives:focus { border-color:@focus; }
+    QTreeWidget#visibleDrives::indicator { width:18px; height:18px; }
+    QPushButton#driveFilterDone { background:@brand; color:palette(window); border:1px solid transparent; padding:10px 20px; }
+    QPushButton#driveFilterDone:hover { background:@bright; }
+    QPushButton#driveFilterDone:focus { border-color:palette(text); text-decoration:underline; }
     QPushButton#showScanFolder { font-size:13px; padding:5px 10px; }
     QPushButton#showScanFolder:checked { color:palette(link); }
     QPushButton#backToResults { background:transparent; border-color:transparent; color:palette(link); padding:5px 10px; margin-top:12px; }
@@ -270,6 +279,9 @@ void apply(Theme id) {
     QMenu::item:selected:enabled { background:palette(highlight); border-radius:4px; }
     QTabBar::tab { color:@muted; font-weight:600; padding:12px 15px; border-bottom:3px solid transparent; }
     QTabBar#tabs::tab { padding:12px 5px; }
+    QTabBar#tabs[tone="compact"] { font-size:13px; }
+    QTabBar#tabs[tone="compact"]::tab { padding:12px 4px; }
+    QPushButton#scan[tone="compact"] { padding:10px 9px; }
     QLabel#changeTitle { font-size:21px; font-weight:600; }
     QLabel#changeExplanation, QLabel#changeEmpty { color:@secondary; font-size:15px; }
     QLabel#changeTime, QLabel#changeHint { color:@muted; font-size:13px; }

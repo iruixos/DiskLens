@@ -47,10 +47,12 @@ void MapLevel::load(const Report *next,bool snapshots,Id folder) {
         return;
     }
     const auto &r=*report;
-    if (parent!=none && (parent>=r.items.size()+r.volumes.size() || !branch(parent) ||
+    if (parent!=none && (parent>=r.items.size()+r.volumes.size() ||
+        (driveScope && !driveScope->contains(r,parent)) || !branch(parent) ||
         (parent>=r.items.size()?history:r.items[parent].has(InSnapshot)!=history))) parent=none;
     if (parent==none && !history) {
         for (Id i=0;i<r.volumes.size();++i) {
+            if (driveScope && !driveScope->includes(i)) continue;
             const auto &mount=r.perVolume[i];
             if (!mount.visited || mount.alias) continue;
             rows.push_back(Id(r.items.size()+i));
@@ -62,11 +64,14 @@ void MapLevel::load(const Report *next,bool snapshots,Id folder) {
     }
     uint64_t listed=0;
     if (parent==none) {
-        for (const auto &mount:r.perVolume) {
+        for (Id i=0;i<r.perVolume.size();++i) {
+            if (driveScope && !driveScope->includes(i)) continue;
+            const auto &mount=r.perVolume[i];
             total+=mount.snapshotBytes;
             measured|=mount.snapshotsIncluded || mount.snapshotBytes;
         }
         for (Id id:r.snapshotRoots) {
+            if (driveScope && !driveScope->contains(r,id)) continue;
             rows.push_back(id);
             listed+=size(id);
         }
@@ -669,7 +674,7 @@ StorageMap::StorageMap() {
         if (!current) return;
         const Position previous{parentId(),currentId()};
         const auto next=otherScope.value_or(Position{none,none});
-        setReport(current,format,otherScope.has_value(),index==1,next.folder,next.selection);
+        setReport(current,format,otherScope.has_value(),index==1,next.folder,next.selection,level.driveScope);
         otherScope=previous;
     });
     connect(back,&QPushButton::clicked,this,&StorageMap::goBack);
@@ -743,11 +748,20 @@ bool StorageMap::eventFilter(QObject *object,QEvent *event) {
     return QWidget::eventFilter(object,event);
 }
 
-void StorageMap::setReport(const Report *report,SizeFormat sizes,bool restore,bool history,Id root,Id selected) {
-    if (!report || report!=(deferred?deferred:level.report)) otherScope.reset();
+void StorageMap::setReport(const Report *report,SizeFormat sizes,bool restore,bool history,Id root,Id selected,
+                           DriveFilter drives) {
+    if (!report || report!=(deferred?deferred:level.report) || drives!=level.driveScope) otherScope.reset();
+    level.driveScope=report?drives:nullptr;
+    if (drives && report) {
+        if (root!=none && !drives->contains(*report,root)) {
+            root=selected=none;
+            restore=false;
+        }
+        if (!drives->contains(*report,selected)) selected=none;
+    }
     format=sizes;
-    const bool hasSnapshots=report && std::any_of(report->perVolume.begin(),report->perVolume.end(),
-        [](const MountTotals &m){return m.snapshotsIncluded>0 || m.snapshotBytes>0;});
+    const bool hasSnapshots=report && (drives?drives->snapshots:std::any_of(report->perVolume.begin(),report->perVolume.end(),
+        [](const MountTotals &m){return m.snapshotsIncluded>0 || m.snapshotBytes>0;}));
     if (history && !hasSnapshots) {
         // A rescan without snapshots cannot reuse a snapshot selection.
         history=false;
@@ -762,8 +776,10 @@ void StorageMap::setReport(const Report *report,SizeFormat sizes,bool restore,bo
             "No snapshot entries in this report. Include snapshots on the next scan to look for them.");
     }
     // A single filesystem would otherwise fill the whole map with one tile.
-    if (report && !restore && !history && report->volumes.size()==1 &&
-        report->perVolume[0].visited && !report->perVolume[0].alias) root=Id(report->items.size());
+    if (report && !restore && !history && (drives?drives->mounts.size():report->volumes.size())==1) {
+        const auto i=drives?drives->mounts.front():0;
+        if (report->perVolume[i].visited && !report->perVolume[i].alias) root=Id(report->items.size()+i);
+    }
     // Don't allocate a second list of a large folder's IDs for users who
     // never open the map. Always detach the previous model immediately.
     deferred=isVisible()?nullptr:report;
@@ -780,10 +796,10 @@ void StorageMap::setReport(const Report *report,SizeFormat sizes,bool restore,bo
 }
 void StorageMap::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
-    if (deferred) setReport(deferred,format,true,level.history,deferredFolder,deferredSelection);
+    if (deferred) setReport(deferred,format,true,level.history,deferredFolder,deferredSelection,level.driveScope);
 }
 void StorageMap::load(bool history,Id parent,Id selected) {
-    setReport(level.report,format,true,history,parent,selected);
+    setReport(level.report,format,true,history,parent,selected,level.driveScope);
 }
 void StorageMap::setFormat(SizeFormat sizes) {
     if (format==sizes) return;
@@ -814,7 +830,7 @@ void StorageMap::breadcrumbs() {
                      unavailable?QString("Size unavailable"):QString());
     summary->setToolTip(level.measured?number(level.total)+" bytes in this level":QString());
     count->setText("Contents  ·  "+number(level.rows.size()));
-    const QString root=level.history?"Snapshots":"All mounts";
+    const QString root=level.history?"Snapshots":level.driveScope?"Visible mounts":"All mounts";
     auto link=[](Id id,QString name){
         return "<a href=\""+QString::number(id)+"\" style=\"color:"+colors.link.name()+"\">"+
                name.toHtmlEscaped()+"</a>";
@@ -853,13 +869,13 @@ void StorageMap::breadcrumbs() {
     if (r->totalsOnly()) notes<<"Stopped · Totals only";
     else {
         if (r->snapshotInfoUnavailable) notes<<"Snapshots uncertain";
-        if (r->stopped || r->total.skipped) notes<<"Partial results";
-        if (r->condensed()) notes<<"Condensed list";
+        if (r->stopped || (level.driveScope?level.driveScope->summary.counts.skipped:r->total.skipped)) notes<<"Partial results";
+        if (level.driveScope?level.driveScope->condensed:r->condensed()) notes<<"Condensed list";
         notes<<(level.history?"Snapshot references can share blocks.":"Shared blocks can repeat.");
         notes<<"Select a folder to zoom in. Backspace goes up.";
     }
     hint->setText(notes.join("  ·  "));
-    theme::tone(hint,r->snapshotInfoUnavailable || r->stopped || r->total.skipped?"warning":"");
+    theme::tone(hint,(level.driveScope?level.driveScope->partial:r->partialTarget())?"warning":"");
     hint->setToolTip(hint->text());
 }
 

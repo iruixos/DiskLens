@@ -181,7 +181,8 @@ struct Criteria {
 }
 
 // Pure computation on a completed report. Only apply() touches Qt model state.
-ItemRows ItemModel::collect(const Report &r,const QString &name,ItemFilter filter,int volume,std::stop_token stop) {
+ItemRows ItemModel::collect(const Report &r,const QString &name,ItemFilter filter,int volume,
+                            std::stop_token stop,DriveFilter scope) {
     if (stop.stop_requested()) return {};
     const auto &[type,category,advanced]=filter;
     const NameQuery query(name);
@@ -189,6 +190,11 @@ ItemRows ItemModel::collect(const Report &r,const QString &name,ItemFilter filte
     ItemRows out;
     out.kind=type;
     out.volume=volume;
+    out.driveScope=std::move(scope);
+    if (volume>=0 && out.driveScope && !out.driveScope->includes(volume)) return out;
+    auto included=[&](Id mount){
+        return volume>=0?int(mount)==volume:!out.driveScope || out.driveScope->includes(mount);
+    };
     out.flat=type==Files || advanced.active();
     if (type==Directories && !out.flat) {
         out.directories.reserve(std::min<uint64_t>(r.total.dirs,r.order.size()));
@@ -204,8 +210,9 @@ ItemRows ItemModel::collect(const Report &r,const QString &name,ItemFilter filte
             }
         }
     }
-    if (query.empty() && !out.flat && type==All && (volume>=0 || r.volumes.size()==1)) {
-        const auto mount=r.items.size()+std::max(0,volume);
+    if (query.empty() && !out.flat && type==All &&
+        (volume>=0 || r.volumes.size()==1 || (out.driveScope && out.driveScope->mounts.size()==1))) {
+        const auto mount=r.items.size()+(volume>=0?Id(volume):out.driveScope?out.driveScope->mounts.front():0);
         const auto allocated=r.siblings(mount,SizeMetric::Allocated);
         const auto apparent=r.siblings(mount,SizeMetric::Apparent);
         out.roots.assign(allocated.begin(),allocated.end());
@@ -220,7 +227,7 @@ ItemRows ItemModel::collect(const Report &r,const QString &name,ItemFilter filte
         for (Id id=0;id<r.items.size();++id) {
             if ((id&511)==0 && stop.stop_requested()) return {};
             const auto &e=r.items[id];
-            if (e.has(Root) || (volume>=0 && int(e.volume)!=volume)) continue;
+            if (e.has(Root) || !included(e.volume)) continue;
             if ((type==Directories && !e.has(Directory)) || (type==Files && e.has(Directory))) continue;
             if (!criteria.accepts(e)) continue;
             if (!out.flat && out.inResult[e.parent]) out.inResult[id]=true;
@@ -238,7 +245,7 @@ ItemRows ItemModel::collect(const Report &r,const QString &name,ItemFilter filte
         if (needName) {
             if (!out.inResult[id]) continue;
         } else {
-            if (volume>=0 && int(e.volume)!=volume) continue;
+            if (!included(e.volume)) continue;
             if ((type==Directories && !e.has(Directory)) || (type==Files && e.has(Directory))) continue;
             if (!criteria.accepts(e)) continue;
         }

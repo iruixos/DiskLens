@@ -1,5 +1,5 @@
 #pragma once
-#include "scanner.hpp"
+#include "drive_scope.hpp"
 #include <optional>
 
 namespace lens {
@@ -22,11 +22,18 @@ public:
         uint64_t before,now;
         uint64_t magnitude() const {return now>=before?now-before:before-now;}
     };
+    struct Coverage {
+        bool partial=false,condensed=false;
+    };
     struct Group {
         std::vector<Row> rows;
         std::vector<Id> growing,shrinking;
         Id changed=0;
         bool missingLengths=false;
+        std::vector<bool> missingByMount;
+        // A filtered view retains just positions in the original ordering.
+        const Group *source=nullptr;
+        std::vector<Id> visible;
         Id count(Filter filter) const;
         Row at(Filter filter,Id position) const;
     };
@@ -42,7 +49,10 @@ public:
         return groups[index(history,files,metric)];
     }
     Values values(const Report &,Row,SizeMetric) const;
-    std::optional<Values> totals(bool history,SizeMetric) const;
+    Coverage coverage(const DriveFilter &drives) const;
+    std::optional<Values> totals(bool history,SizeMetric,const DriveFilter &drives={}) const;
+    Group select(const Report &,const Group &,const DriveScope &) const;
+    bool includes(const Report &,Row,const DriveScope &) const;
     const char *name(const Report &,Row) const;
     std::string path(const Report &,Row) const;
     uint64_t memory() const;
@@ -58,19 +68,22 @@ private:
     struct Mount {
         MountRef ref;
         bool external,alias;
+        Coverage limits{};
     };
     using Summary=std::array<std::array<uint64_t,2>,2>;
     Summary earlier{},latest{};
+    std::vector<Summary> earlierByMount,latestByMount;
+    std::vector<Id> currentMount;
     std::array<Group,8> groups;
     std::vector<Previous> old;
     std::vector<char> names;
     std::vector<Mount> mounts;
     Context prior;
     std::string folder;
-    bool targeted=false;
+    bool targeted=false,unattributed=false;
     uint64_t budget=0;
     void discard(State);
-    void observe(const Report &,Context,Summary &);
+    void observe(const Report &,Context,Summary &,std::vector<Summary> &,const std::vector<Id> &toOld={});
     void build(const Report &,Context,Pacer &);
 };
 }

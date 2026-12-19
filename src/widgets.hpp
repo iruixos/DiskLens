@@ -1,5 +1,5 @@
 #pragma once
-#include "scanner.hpp"
+#include "drive_scope.hpp"
 #include "filters.hpp"
 #include "preference.hpp"
 #include "theme.hpp"
@@ -85,11 +85,12 @@ public:
 };
 
 class TreeModel : public SizeModel {
+    DriveFilter driveScope;
 public:
     SizeFormat format;
     enum Column { Name, Drive, Type, Share, Size, Apparent, Columns };
     explicit TreeModel(QObject *owner):SizeModel(owner,Size){}
-    void setReport(const Report *report,SizeMetric by=SizeMetric::Allocated,bool reverse=false);
+    void setReport(const Report *report,SizeMetric by=SizeMetric::Allocated,bool reverse=false,DriveFilter scope={});
     QModelIndex index(int row,int column,const QModelIndex &parent={}) const override;
     QModelIndex parent(const QModelIndex &child) const override;
     QModelIndex forNode(Id node,int column=0) const override;
@@ -113,6 +114,7 @@ struct ItemFilter {
 };
 std::optional<ItemFilter> editFilters(QWidget *parent,const Report &report,const ItemFilter &current);
 struct ItemRows {
+    DriveFilter driveScope;
     std::vector<Id> roots,directories,apparentRoots,apparentDirectories;
     std::vector<bool> inResult;
     int kind=0,volume=-1;
@@ -130,7 +132,8 @@ public:
     enum Kind { All, Files, Directories };
     void setReport(const Report *r);
     ItemRows setReport(const Report *r,ItemRows rows,bool reverse,SizeMetric by=SizeMetric::Allocated);
-    static ItemRows collect(const Report &r,const QString &name,ItemFilter filter,int volume,std::stop_token stop={});
+    static ItemRows collect(const Report &r,const QString &name,ItemFilter filter,int volume,
+                            std::stop_token stop={},DriveFilter scope={});
     void apply(ItemRows rows);
     QModelIndex forNode(Id node,int column=0) const override;
     void filter(const QString &name,ItemFilter filter,int volume);

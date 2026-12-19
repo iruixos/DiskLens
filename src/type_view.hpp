@@ -17,6 +17,9 @@ class TypeView final : public QWidget {
     QLabel *total,*details,*examples,*note;
     QPushButton *showButton;
     const Report *report=nullptr;
+    DriveFilter driveScope;
+    const ReportStats &stats() const {return visibleStats(*report,driveScope);}
+    bool condensed() const {return driveScope?driveScope->condensed:report->condensed();}
     SizeFormat format;
     std::array<FileType,2> selected;
     std::vector<FileType> order;
@@ -28,7 +31,7 @@ class TypeView final : public QWidget {
 public:
     TypeView();
     std::function<void(FileSelection)> showFiles;
-    void setReport(const Report *r,SizeFormat sizes,FileSelection restore={});
+    void setReport(const Report *r,SizeFormat sizes,FileSelection restore={},DriveFilter drives={});
     void setFormat(SizeFormat sizes);
     FileSelection selection() const;
 };

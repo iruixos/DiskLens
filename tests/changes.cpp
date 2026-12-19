@@ -77,15 +77,42 @@ void matching(Inventory disks) {
     assert(result.path(b,files.at(Comparison::Growth,1))=="Storage/broken\xff");
     assert(result.path(b,files.at(Comparison::Reduction,2))=="Storage/broken\xfe");
     assert(result.path(b,files.rows[5])=="Storage/empty" && files.rows[5].before==none);
+    // The devices reversed order. A lost path must follow its old mount,
+    // including when the user switches between reduction and all changes.
+    auto work=DriveScope::select(b,{"sdb"}),travel=DriveScope::select(b,{"nvme0n1"});
+    assert(work && travel);
+    auto workRows=result.select(b,files,*work),travelRows=result.select(b,files,*travel);
+    assert(workRows.changed==6 && workRows.count(Comparison::Reduction)==3);
+    assert(result.path(b,workRows.at(Comparison::Reduction,0))=="Storage/old name/lost");
+    assert(workRows.at(Comparison::Changes,5).before==none);
+    assert(!travelRows.changed && travelRows.count(Comparison::Unchanged)==1);
+    assert(result.path(b,travelRows.at(Comparison::Unchanged,0))=="Travel/Music/same");
     auto &lengths=result.group(false,true,apparent);
     assert(lengths.missingLengths && lengths.rows.size()==files.rows.size()-2);
+    assert(result.select(b,lengths,*work).missingLengths);
+    assert(!result.select(b,lengths,*travel).missingLengths);
     assert(result.values(b,lengths.rows[0],apparent).magnitude()==UINT64_MAX-2);
     assert(!result.totals(false,apparent));
     assert(result.group(false,false,alloc).changed==3);
     assert(compare(a,a).group(false,true,alloc).changed==0);
     assert(compare(a,b,{true},{}).state==Comparison::ModeChanged);
     assert(compare(a,b,{}, {false,true}).state==Comparison::OptionsChanged);
-    assert(compare(a,b,{}, {false,false,1}).partial);
+    // Skips on a hidden drive shouldn't suppress a clean drive's total.
+    // Unknown inventory entries can't be assigned and remain conservative.
+    auto unknown=compare(a,b,{}, {false,false,1});
+    assert(unknown.partial && !unknown.totals(false,alloc,travel));
+    for (bool earlier:{true,false}) {
+        auto &incomplete=earlier?a:b;
+        auto &part=incomplete.perVolume[earlier?0:1];
+        part.skipped=incomplete.total.skipped=1;
+        part.hiddenFiles=3;
+        auto limited=compare(a,b);
+        assert(limited.partial && limited.condensed && !limited.totals(false,alloc));
+        assert(limited.coverage(work).partial && limited.coverage(work).condensed);
+        assert(!limited.coverage(travel).partial && !limited.coverage(travel).condensed);
+        assert(limited.totals(false,alloc,travel) && !limited.totals(false,alloc,work));
+        part.skipped=incomplete.total.skipped=part.hiddenFiles=0;
+    }
     b.includeSnapshots=true;
     assert(compare(a,b).state==Comparison::OptionsChanged);
     b.includeSnapshots=false;

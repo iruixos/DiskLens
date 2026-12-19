@@ -208,8 +208,8 @@ void checkActivityPackets() {
                 assert(!sample.position && !sample.volumes && sample.mount.empty() && sample.folder.empty());
             }
         }
-        char hello[6];
-        assert(read(control[0],hello,6)==6 && std::string_view(hello,6)=="GRRRRR");
+        char hello[7];
+        assert(read(control[0],hello,7)==7 && std::string_view(hello,7)=="GRRRRRR");
         close(feed[0]);close(control[0]);close(control[1]);
     }
 }
@@ -220,8 +220,9 @@ void checkTypePackets() {
     enum Case { Legacy, LegacySmall, Typed, TypedSmall, Ranked, Dated, DatedSmall, Sized, SizedSmall,
                 BadLength, Overflow, HiddenHistory,
                 MissingFile, BytesWithoutFiles, TooManyLinks, BadCount, BadId, IsFile, IsRoot,
-                DuplicateRank, WrongScope, ExcessBytes, ExcessSubtree, BadSizeId, BadSizeTotal, BadSizeScope, BadUnknown };
-    for (int test=Legacy;test<=BadUnknown;++test) {
+                DuplicateRank, WrongScope, ExcessBytes, ExcessSubtree, BadSizeId, BadSizeTotal, BadSizeScope,
+                BadUnknown, SingleMountExtension };
+    for (int test=Legacy;test<=SingleMountExtension;++test) {
         const bool typed=test>=Typed,ranked=test==Ranked || test==DatedSmall || test==SizedSmall || test>=BadCount;
         const bool sized=test==Sized || test==SizedSmall || test>=BadSizeId;
         const bool dated=test==Dated || test==DatedSmall || sized;
@@ -233,7 +234,7 @@ void checkTypePackets() {
             put(uint64_t(condensed?1024:512));put(uint64_t(condensed?3:2));put(uint64_t(1));put(uint64_t(0));
         };
         put(uint32_t(0x444c5304));
-        put(uint8_t(sized?(ranked?12:11):dated?(ranked?10:9):ranked?8:typed?(condensed?7:6):(condensed?3:2)));
+        put(uint8_t(test==SingleMountExtension?13:sized?(ranked?12:11):dated?(ranked?10:9):ranked?8:typed?(condensed?7:6):(condensed?3:2)));
         put(uint32_t(0));totals();
         for (int i=0;i<4;++i) put(uint64_t(0));
         put(uint64_t(test==TooManyLinks?3:1));
@@ -361,23 +362,23 @@ void checkMissingBlocks() {
     assert(std::ranges::none_of(report.live.files,[&](Id id){return report.items[id].missingBlocks();}));
 }
 
-void checkCondensedRanks() {
+void checkCondensedRanks(bool multiple=false) {
     auto inventory=fixture;
     inventory.volumes[0].path=QDir::currentPath().toStdString()+"/Ranked";
     fixtureSubvolumes("Ranked/Snapshot","Ranked/Live");
     Progress full,server,client;
     full.includeSnapshots=client.includeSnapshots=server.includeSnapshots=true;
     server.budget=8192;
-    auto expected=scan(inventory,false,full,{});
+    auto expected=scan(inventory,multiple,full,{});
     int feed[2],control[2];
     assert(pipe2(feed,O_NONBLOCK|O_CLOEXEC)==0 && pipe2(control,O_NONBLOCK|O_CLOEXEC)==0);
     std::jthread service([&] {
-        admin::serve({control[0],feed[1]},inventory,false,server);
+        admin::serve({control[0],feed[1]},inventory,multiple,server);
         close(control[0]);
         close(feed[1]);
     });
     unsigned unknown=0;
-    auto actual=admin::receive({feed[0],control[1]},false,client,{},unknown);
+    auto actual=admin::receive({feed[0],control[1]},multiple,client,{},unknown);
     close(feed[0]);
     close(control[1]);
     service.join();
@@ -388,6 +389,25 @@ void checkCondensedRanks() {
     assert(actual.collectedRankings && !actual.indexedRanking(DirectoryMode::Direct));
     assert(actual.total.bytes==expected.total.bytes);
     assert(!actual.fileTypes.indexedOnly && actual.fileTypes.scopes==expected.fileTypes.scopes);
+    assert(actual.collectedByMount==multiple);
+    if (multiple) {
+        assert(actual.byMount.size()==2);
+        for (Id i=0;i<2;++i) {
+            const auto &want=expected.byMount[i];
+            const auto &got=actual.byMount[i];
+            assert(!got.fileTypes.indexedOnly && want.fileTypes.scopes==got.fileTypes.scopes);
+            for (auto by:{SizeMetric::Allocated,SizeMetric::Apparent}) for (bool history:{false,true}) {
+                const auto &a=want.ranking(history,by).direct,&b=got.ranking(history,by).direct;
+                assert(a.size()==b.size());
+                for (size_t n=0;n<a.size();++n) {
+                    assert(expected.path(a[n].id)==actual.path(b[n].id));
+                    assert(a[n].bytes==b[n].bytes && actual.items[b[n].id].volume==i);
+                }
+            }
+        }
+        fixtureSubvolumes("Internal/Protected/Snapshot","Internal/Protected");
+        return;
+    }
     assert(expected.fileTypes.scopes[0][unsigned(FileType::Unclassified)].files>0);
     assert(expected.fileTypes.scopes[1][unsigned(FileType::Unclassified)].files>0);
     for (bool snapshot:{false,true}) for (auto by:{SizeMetric::Allocated,SizeMetric::Apparent}) {
@@ -972,6 +992,7 @@ int main(int argc,char **argv) {
         checkRequests();
         checkMissingBlocks();
         checkCondensedRanks();
+        checkCondensedRanks(true);
         checkRejectedTarget({{MountRef(fixture.volumes[1])},{}},"external drive");
         auto stale=ScanTarget::forFolder(fixture,cwd+"/Internal/Protected",false);
         ++stale.mounts.front().id;

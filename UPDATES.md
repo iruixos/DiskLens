@@ -1,26 +1,26 @@
 # Publishing DiskLens AppImage updates
 
-**0.10.0alpha3 is the first updater-enabled build.** Earlier versions need a manual upgrade. Writable AppImages from 0.10.0 Alpha 3 through 0.10.1 can receive 1.0.0 with **Include pre-releases** off once the stable release is available. An update must have a higher signed version or packaging revision than the running build.
+**DiskLens 1.1.0 Beta 1** uses the signed `preview` channel. A writable 1.0.0 AppImage can receive this build when **Include pre-releases** is enabled. Stable-only installations stay on stable releases. Builds earlier than 0.10.0alpha3 require a manual upgrade.
 
-The desktop is configured for [iruixos/DiskLens](https://github.com/iruixos/DiskLens). It can ship before the public repository exists. A missing release leaves the running copy alone. Creating the repository or pushing a Git tag alone will not supply an update.
+The desktop checks [iruixos/DiskLens](https://github.com/iruixos/DiskLens). It needs a published release with signed assets. A missing release leaves the running copy alone.
 
 ## What to publish
 
-Source paths in this guide refer to the matching source ZIP. Unpack `DiskLens-1.0.0-source.zip` and commit the contents of its top-level folder, including `LICENSE`, `sign_updates.py`, `packaging/updater/` with `public.pem`, [CHANGELOG.md](CHANGELOG.md), docs and tests. Exclude `build/`, `dist/`, private keys, passwords, tokens and local update state. Keep the encrypted private key and passphrase outside the repository and release folders. Back them up separately in secure locations.
+Source paths in this guide refer to the matching source ZIP. Unpack `DiskLens-1.1.0beta1-source.zip` and commit the contents of its top-level folder, including `LICENSE`, `sign_updates.py`, `packaging/updater/` with `public.pem`, [CHANGELOG.md](CHANGELOG.md), docs and tests. Exclude `build/`, `dist/`, private keys, passwords, tokens and local update state. Keep the encrypted private key and passphrase outside the repository and release folders. Back them up separately in secure locations.
 
-For 1.0.0, create a draft GitHub Release with the tag **`release-1.0.0`** at the matching source commit. Use the matching [changelog entry](CHANGELOG.md#100) as its description. Upload **all 15 files** directly from the signed `dist/1.0.0/` folder. Leave the filenames intact. The following three assets power in-app updates.
+Create a draft GitHub Release with the tag **`beta-1.1.0-1`** at the matching source commit on **`beta/1.1`**. Use the [beta changelog entry](CHANGELOG.md#110beta1) as its description. Upload **all 15 files** directly from the signed `dist/1.1.0beta1/` folder. Leave the filenames intact. The following three assets power in-app updates.
 
 | Required asset | Purpose |
 | --- | --- |
-| `DiskLens-1.0.0-x86_64.AppImage` | Final portable Linux desktop, including the pacman, DEB and RPM helper packages |
+| `DiskLens-1.1.0beta1-x86_64.AppImage` | Final portable Linux desktop, including the pacman, DEB and RPM helper packages |
 | `updates-v1.json` | Signed version, channel, expiry, exact filename, byte count and SHA-256 |
 | `updates-v1.json.sig` | 64-byte Ed25519 signature over the exact JSON bytes |
 
-Keep both `DiskLens-1.0.0-source.zip` and `DiskLens-1.0.0-third-party-sources.tar` alongside the AppImage. The first contains the app and helper. The second supplies the [bundled library and runtime sources](THIRD_PARTY.md). GitHub’s automatic source downloads cover the tagged repository only.
+Keep both `DiskLens-1.1.0beta1-source.zip` and `DiskLens-1.1.0beta1-third-party-sources.tar` alongside the AppImage. The first contains the app and helper. The second supplies the [bundled library and runtime sources](THIRD_PARTY.md). GitHub’s automatic source downloads cover the tagged repository only.
 
 The remaining ten files are four `.sha256` files, `SHA256SUMS`, the native executable and tarball and three [standalone helper packages](README.md#standalone-helper-packages). Only the AppImage is an automatic update target. The helper packages are embedded before signing. Users can install a helper separately in Settings. Upload each file individually so the updater can find it.
 
-When ready, publish 1.0.0 as **Latest** with **Set as a pre-release** unchecked. Verify the public assets using the [hosted check](#verify-the-published-release). The app checks the signed channel too, so a version containing `alpha`, `beta` or `rc` always requires **Include pre-releases**, even if it was accidentally made Latest.
+Select **Set as a pre-release** and leave the current stable release as **Latest**. After publication, verify the assets with the [hosted check](#verify-the-published-release). The updater also requires a matching signed channel.
 
 ## Build the next version
 
@@ -95,9 +95,9 @@ Only `verify --github` contacts GitHub from the signer. It compares the public m
 
 - Stable checks use [GitHub’s Latest download links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) under `https://github.com/iruixos/DiskLens/releases/latest/download/`. [Latest](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) excludes drafts and pre-releases.
 - With **Include pre-releases** enabled, DiskLens also reads [releases.atom](https://github.com/iruixos/DiskLens/releases.atom), tries up to five distinct release tags from this repository and chooses the highest compatible authenticated version. This works before the first stable release. Feed titles, dates and tags never determine version order.
-- Keep using `release-x.y.z`. The signed label is descriptive. The client discovers the actual download routes without guessing a prefix.
+- Use `release-x.y.z` for stable tags and `beta-x.y.z-N` for betas. The signer derives `beta-1.1.0-1` from `1.1.0beta1` and `beta-1.1.0-2` from `1.1.0beta2`. The client discovers actual tags from the feed.
 
-For the first live test, use a separate, writable copy of the signed 0.10.1 AppImage in a folder you own. Once 1.0.0 is Latest, open that copy, leave **Include pre-releases** off and select **Check for updates**. Try **Later**, then select the pulsing version and **Restart & install**. Confirm the version and bundled notes, then close and relaunch. No repeat confirmation, scan or administrator prompt should occur.
+For a live test, use a separate writable copy of the 1.0.0 AppImage. Check with **Include pre-releases** off first. It should ignore the beta. Enable the option and check again. Try **Later**, then select the pulsing version and **Restart & install**. Confirm the new version and bundled notes, then close and relaunch. The confirmation should appear only once. Keep the original stable AppImage for switching back.
 
 ## Installation and recovery
 

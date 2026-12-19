@@ -27,7 +27,9 @@ class ChangeView final: public QWidget {
     QTreeView *table;
     const Comparison *comparison=nullptr;
     const Report *report=nullptr;
-    const Comparison::Group &selectedGroup() const;
+    DriveFilter driveScope;
+    Comparison::Group filtered;
+    const Comparison::Group &selectedGroup();
     void populate();
     void details();
     void fit();
@@ -36,7 +38,7 @@ public:
     ChangeView();
     std::function<void()> compareAgain;
     std::function<void(Id)> showInTree;
-    void setReport(const Report *,const Comparison *,ChangeSelection restore={});
+    void setReport(const Report *,const Comparison *,ChangeSelection restore={},DriveFilter drives={});
     void setFormat(SizeFormat sizes);
     ChangeSelection selection() const;
 };

@@ -1,5 +1,18 @@
 # DiskLens release notes
 
+## 1.1.0beta1
+
+**Choose which drives appear in your results.** After scanning two or more drives, open **Drives** in the results toolbar. Uncheck a drive to hide it from every tab. Choose **Show all** to bring it back. DiskLens keeps the original scan in memory, so you can change your selection without scanning again or authorizing another admin scan.
+
+- **Overview** recalculates capacity, counts and rankings for the visible drives. A shared storage pool stays together and its space counts once.
+- **Drive tree**, **All items**, **Storage map** and **File types** follow the same selection. You can still search and filter within those results.
+- **Changes** applies the selection to both scans. Hiding a drive never counts as deleting its files.
+- **Rescan** still scans the original target. Matching drives keep their visibility. **Scan details** covers the full scan.
+
+The 1.0.0 admin helper remains compatible. The optional beta helper keeps per-drive file type totals and direct folder rankings for large, condensed scans. With an older helper, affected views show **Indexed only**.
+
+This is a pre-release. To try it alongside the stable version, keep a separate copy of each AppImage.
+
 ## 1.0.0
 
 **DiskLens 1.0 is here.** Find out where your disk space went, explore the folders that use it and see what changed between scans. DiskLens opens in standard mode and waits for you to start a read-only scan.

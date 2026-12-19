@@ -55,6 +55,7 @@ void testTerminal(void (*)(QWidget &));
 void testHelperPackages(void (*)(QWidget &));
 void testChanges(const Inventory &,void (*)(QWidget &));
 void testThemes(const Inventory &,void (*)(QWidget &));
+void testDrives(const Inventory &,void (*)(QWidget &));
 void verifyMapTotals(const Report &);
 void fixtureSubvolumes(const char *,const char *);
 void fixtureSecondSnapshot(const char *);
@@ -2372,6 +2373,7 @@ int main(int argc,char **argv) {
     testTerminal(preview);
     testHelperPackages(preview);
     testChanges(drives,preview);
+    testDrives(drives,preview);
     testThemes(drives,preview);
     std::cerr<<"DiskLens scan and interface tests passed.\n";
 }

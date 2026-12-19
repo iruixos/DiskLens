@@ -85,6 +85,12 @@ def disks(base):
 """)
     create(base, "canary", "unchanged")
     create(base, "Travel/External.txt", "External")
+    # Distinct logical Btrfs devices on the same unprivileged fixture.
+    for name in ("Work/Downloads/Linux images.iso", "Work/Documents/Journal.pdf",
+                 "Work/Projects/Build cache.tar", "Studio/Videos/Expedition.mkv",
+                 "Studio/Music/Travel.flac", "Studio/Media/Last render.mkv",
+                 "Vault/Games/Game library.dat", "Vault/Pictures/Import.raw"):
+        create(base, name)
     exports = base / "Archive/Studio/Exports"
     exports.mkdir(parents=True)
     for n in range(3072):
@@ -485,6 +491,7 @@ def run(build=BUILD, environment=None):
                      "size-ranking", "size-tree", "sizes-compact", "helper-review", "helper-terminal", "helper-success",
                      "helper-input", "helper-debian", "helper-fedora", "helper-atomic", "helper-restart",
                      "changes-ready", "changes", "changes-compact",
+                     "drive-picker", "drive-filtered", "drive-filtered-compact", "drive-changes",
                      "theme-contrast", "theme-ultraviolet", "theme-terminal",
                      "theme-light", "theme-solar", "theme-glacier"]:
             size = int(previews.readline())

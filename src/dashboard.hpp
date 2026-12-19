@@ -33,7 +33,7 @@ class DriveDashboard final : public QWidget {
 public:
     DriveDashboard();
     void fit(int windowHeight);
-    void setReport(const Report *,SizeFormat,const std::string &open={});
+    void setReport(const Report *,SizeFormat,const std::string &open={},const DriveFilter &scope={});
     void setFormat(SizeFormat);
     std::string expandedDrive() const;
 };

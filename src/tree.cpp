@@ -5,15 +5,16 @@
 #include <algorithm>
 
 namespace lens {
-void TreeModel::setReport(const Report *r,SizeMetric by,bool reverse) {
+void TreeModel::setReport(const Report *r,SizeMetric by,bool reverse,DriveFilter scope) {
     beginResetModel();
+    driveScope=std::move(scope);
     setSizeOrder(r,by,reverse);
     endResetModel();
 }
 
 int TreeModel::rowCount(const QModelIndex &parent) const {
     if (!report) return 0;
-    if (!parent.isValid()) return int(report->volumes.size()+report->excluded.size());
+    if (!parent.isValid()) return driveScope?int(driveScope->mounts.size()):int(report->volumes.size()+report->excluded.size());
     const auto node=parent.internalId();
     if (parent.column()!=0 || node+1>=report->starts.size()) return 0;
     return report->starts[node+1]-report->starts[node];
@@ -21,18 +22,21 @@ int TreeModel::rowCount(const QModelIndex &parent) const {
 
 QModelIndex TreeModel::index(int row,int column,const QModelIndex &parent) const {
     if (!report || row<0 || column<0 || column>=Columns || row>=rowCount(parent)) return {};
-    quintptr node=report->items.size()+row;
+    quintptr node;
     if (parent.isValid()) {
         const auto siblings=report->siblings(parent.internalId(),metric);
         node=siblings[report->sortedRow(siblings,row,metric,ascending)];
-    }
+    } else node=report->items.size()+(driveScope?driveScope->mounts[row]:Id(row));
     return createIndex(row,column,node);
 }
 
 QModelIndex TreeModel::forNode(Id node,int column) const {
     if (!report || node==none || column<0 || column>=Columns) return {};
-    if (node>=report->items.size()) return index(int(node-report->items.size()),column);
-    if (report->items[node].has(Root)) return index(report->items[node].volume,column);
+    if (driveScope && !driveScope->contains(*report,node)) return {};
+    if (node>=report->items.size() || report->items[node].has(Root)) {
+        auto mount=node>=report->items.size()?Id(node-report->items.size()):report->items[node].volume;
+        return index(driveScope?driveScope->position[mount]:int(mount),column);
+    }
     const auto parent=report->parentNode(node);
     const auto siblings=report->siblings(parent,metric);
     const auto row=metric==SizeMetric::Allocated?report->positions[node]-report->starts[parent]:

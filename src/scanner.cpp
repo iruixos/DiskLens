@@ -19,7 +19,7 @@
 
 namespace lens {
 
-void Report::Ranking::addDirect(DirectFolder folder) {
+void ReportStats::Ranking::addDirect(DirectFolder folder) {
     if (direct.size()==maxRanks && !folder.precedes(direct.back())) return;
     if (direct.size()==maxRanks) direct.pop_back();
     auto pos=std::ranges::lower_bound(direct,folder,&DirectFolder::precedes);
@@ -30,7 +30,8 @@ void Report::Ranking::addDirect(DirectFolder folder) {
 // remapped, accumulated or sorted index is unsafe to expose to either model.
 void Report::discardIndex() {
     stopped=true;
-    indexedFiles={};
+    clearIndex();
+    for (auto &stats:byMount) stats.clearIndex();
     datedEntries=0;
     missingSizes=false;
     for (auto &v:perVolume) {
@@ -38,10 +39,6 @@ void Report::discardIndex() {
         v.hiddenFiles=v.files;
         v.apparent=0;
     }
-    live={};
-    history={};
-    apparentLive={};
-    apparentHistory={};
     std::vector<Entry>().swap(items);
     std::vector<char>().swap(names);
     for (auto v:{&order,&starts,&children,&positions,&snapshotRoots,&apparentOrder,&apparentChildren})
@@ -297,12 +294,15 @@ class Walker {
     void finishFolder(const Frame &frame) {
         const auto &folder=result.items[frame.id];
         if (!frame.hasFiles || folder.has(Root)) return;
-        auto &scope=folder.has(InSnapshot)?result.history:result.live;
-        if (frame.direct!=unknownSize) scope.addDirect({frame.id,frame.direct});
-        if (frame.directLength!=unknownSize) {
-            auto &byLength=folder.has(InSnapshot)?result.apparentHistory:result.apparentLive;
-            byLength.addDirect({frame.id,frame.directLength});
-        }
+        auto record=[&](ReportStats &stats) {
+            const bool snapshot=folder.has(InSnapshot);
+            if (frame.direct!=unknownSize)
+                stats.ranking(snapshot,SizeMetric::Allocated).addDirect({frame.id,frame.direct});
+            if (frame.directLength!=unknownSize)
+                stats.ranking(snapshot,SizeMetric::Apparent).addDirect({frame.id,frame.directLength});
+        };
+        record(result);
+        if (!result.byMount.empty()) record(result.byMount[folder.volume]);
     }
 
     uint64_t estimate() const {
@@ -320,9 +320,17 @@ class Walker {
         std::vector<Id> remap(n,none), candidates[2];
         std::vector<uint64_t> sizes(n),lengths(n);
         for (const auto &frame:stack) remap[frame.id]=0;
-        const auto rankings={&result.live,&result.history,&result.apparentLive,&result.apparentHistory};
-        for (auto scope:rankings)
-            for (auto folder:scope->direct) remap[folder.id]=0;
+        // Retain the per-mount leaders and translate their IDs when the
+        // compacted index moves. The combined list alone can lose a drive.
+        auto eachLeader=[&](auto visit) {
+            auto process=[&](ReportStats &s) {
+                for (auto scope:{&s.live,&s.history,&s.apparentLive,&s.apparentHistory})
+                    for (auto &folder:scope->direct) visit(folder);
+            };
+            process(result);
+            for (auto &s:result.byMount) process(s);
+        };
+        eachLeader([&](DirectFolder &f){remap[f.id]=0;});
         uint64_t directoryCost=0;
         for (size_t i=n;i-->0;) {
             if (!(i&8191)) pacer.indexCheckpoint();
@@ -413,8 +421,7 @@ class Walker {
         items.resize(count);
         result.names.resize(offset);
         for (auto &frame:stack) frame.id=remap[frame.id];
-        for (auto scope:rankings)
-            for (auto &folder:scope->direct) folder.id=remap[folder.id];
+        eachLeader([&](DirectFolder &f){f.id=remap[f.id];});
         // Even very small budgets need room for a path and the dashboard.
         nextCompact=std::max<uint64_t>(progress.budget,estimate()+std::max<uint64_t>(4096,progress.budget/16));
     }
@@ -441,8 +448,11 @@ class Walker {
         if (entry.has(SnapshotRoot) || result.items[entry.parent].has(InSnapshot)) entry.flags|=InSnapshot;
         if (!entry.has(Duplicate)) {
             // Record once here, before compaction can drop the name or row.
-            if (!entry.has(Directory))
+            if (!entry.has(Directory)) {
                 result.fileTypes.add(result.name(id),entry.bytes,entry.has(InSnapshot));
+                if (!result.byMount.empty())
+                    result.byMount[index].fileTypes.add(result.name(id),entry.bytes,entry.has(InSnapshot));
+            }
             result.total.bytes+=entry.bytes;
             v.bytes+=entry.bytes;
             if (entry.has(InSnapshot)) v.snapshotBytes+=entry.bytes;
@@ -640,6 +650,10 @@ public:
             else result.excluded.push_back({m,"External off"});
         }
         result.perVolume.resize(result.volumes.size());
+        if (result.volumes.size()>1) {
+            result.byMount.resize(result.volumes.size());
+            result.collectedByMount=true;
+        }
         result.includeSnapshots=progress.includeSnapshots;
         measureSpace(result,cancel);
         activity.volumes=result.volumes.size();
@@ -711,7 +725,10 @@ void buildTree(Report &r,Pacer &pacer) {
         ++r.starts[r.parentNode(id)];
         const auto &entry=r.items[id];
         if (entry.has(SnapshotRoot) && !entry.has(Duplicate)) r.snapshotRoots.push_back(id);
-        if (!entry.missingBlocks()) rank(id,entry.has(InSnapshot)?r.history:r.live);
+        if (!entry.missingBlocks()) {
+            rank(id,entry.has(InSnapshot)?r.history:r.live);
+            if (!r.byMount.empty()) rank(id,r.byMount[entry.volume].ranking(entry.has(InSnapshot),SizeMetric::Allocated));
+        }
     }
     for (size_t i=1;i<r.starts.size();++i) {
         if ((i&8191)==0) pacer.indexCheckpoint();
@@ -732,13 +749,15 @@ void buildTree(Report &r,Pacer &pacer) {
             const Id id=r.apparentOrder[i];
             r.apparentChildren[next[r.parentNode(id)]++]=id;
             const auto &entry=r.items[id];
-            if (entry.apparent!=unknownSize)
+            if (entry.apparent!=unknownSize) {
                 rank(id,entry.has(InSnapshot)?r.apparentHistory:r.apparentLive);
+                if (!r.byMount.empty()) rank(id,r.byMount[entry.volume].ranking(entry.has(InSnapshot),SizeMetric::Apparent));
+            }
         }
     }
     // Reconstruct immediate file allocations for existing helpers and
     // synthetic reports. Directory blocks and duplicate names never count.
-    if (!r.collectedRankings) {
+    if (!r.collectedRankings || (!r.byMount.empty() && !r.collectedByMount)) {
         for (Id id=0;id<r.items.size();++id) {
             if (!(id&8191)) pacer.indexCheckpoint();
             const auto &e=r.items[id];
@@ -753,9 +772,12 @@ void buildTree(Report &r,Pacer &pacer) {
                 length=addLength(length,child.apparent);
                 found=true;
             }
-            if (found && bytes!=unknownSize) (e.has(InSnapshot)?r.history:r.live).addDirect({id,bytes});
-            if (found && length!=unknownSize)
-                (e.has(InSnapshot)?r.apparentHistory:r.apparentLive).addDirect({id,length});
+            auto record=[&](ReportStats &stats) {
+                if (found && bytes!=unknownSize) stats.ranking(e.has(InSnapshot),SizeMetric::Allocated).addDirect({id,bytes});
+                if (found && length!=unknownSize) stats.ranking(e.has(InSnapshot),SizeMetric::Apparent).addDirect({id,length});
+            };
+            if (!r.collectedRankings) record(r);
+            if (!r.byMount.empty() && !r.collectedByMount) record(r.byMount[e.volume]);
         }
     }
 }
@@ -838,6 +860,11 @@ Report collectMetadata(const Inventory &inventory,bool external,Progress &progre
 static void rankRows(Report &result,Pacer &pacer) {
     pacer.indexCheckpoint();
     const bool condensed=result.condensed();
+    if (!result.collectedByMount && result.volumes.size()>1) {
+        result.byMount.resize(result.volumes.size());
+        for (size_t i=0;i<result.byMount.size();++i)
+            result.byMount[i].fileTypes.indexedOnly=result.perVolume[i].hiddenFiles!=0;
+    }
     result.order.reserve(result.items.size());
     result.datedEntries=0;
     bool lengths=false;
@@ -854,8 +881,15 @@ static void rankRows(Report &result,Pacer &pacer) {
         if (e.apparent!=unknownSize) lengths=true;
         else result.missingSizes=true;
         if (e.modified!=unknownModified) ++result.datedEntries;
-        if (condensed && !(e.flags&(Directory|Duplicate)))
-            ++result.indexedFiles[e.has(InSnapshot)][unsigned(classify(result.name(id)))];
+        if (!(e.flags&(Directory|Duplicate))) {
+            if (condensed) {
+                auto type=unsigned(classify(result.name(id)));
+                ++result.indexedFiles[e.has(InSnapshot)][type];
+                if (!result.byMount.empty()) ++result.byMount[e.volume].indexedFiles[e.has(InSnapshot)][type];
+            }
+            if (!result.byMount.empty() && !result.collectedByMount)
+                result.byMount[e.volume].fileTypes.add(result.name(id),e.bytes,e.has(InSnapshot));
+        }
         result.items[e.parent].includeChild(e);
         result.order.push_back(id);
     }

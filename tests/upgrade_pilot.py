@@ -189,10 +189,10 @@ def exercise(work, images, screenshots, fuse):
             action, proc.returncode, trace, log, proc.stderr.decode(errors='replace')[-1600:])
         return log
 
-    def publish(version, name='release'):
+    def publish(version, name='release', preview_tag='preview-without-a-version'):
         folder = home / name
         shutil.copytree(images[version].parent, folder, dirs_exist_ok=True)
-        tag = f'release-{version}' if name == 'release' else 'preview-without-a-version'
+        tag = f'release-{version}' if name == 'release' else preview_tag
         (folder / 'github-tag').write_text(tag)
         if name != 'release':
             (home / 'releases.atom').write_text(
@@ -247,9 +247,12 @@ def exercise(work, images, screenshots, fuse):
     assert '.AppImage' not in log and not json.loads(profile.read_text())['include_prereleases']
     assert not pending.exists()  # Only the verified, now-revoked preview is removed.
     same(original)
+    # Exercise both an arbitrary discovered tag and the actual release label.
+    tag = releases.release_label(PREVIEW, 1)
+    publish(PREVIEW, 'preview', tag)
     choices(early=True)
     log = scenario('install', 'UPDATED', PREVIEW)
-    assert '/download/preview-without-a-version/' in log and '.AppImage' in log
+    assert f'/download/{tag}/' in log and '.AppImage' in log
     same(sha256(images[PREVIEW].read_bytes()).digest())
     choices(False)
     assert not scenario('idle', 'QUIET')  # success notice appears once

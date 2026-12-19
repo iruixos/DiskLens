@@ -60,6 +60,13 @@ def suffix(revision):
     return '' if revision == 1 else f'-r{revision}'
 
 
+def release_label(version, revision):
+    major, minor, patch, stage, number, _ = order(version, revision)
+    if STAGES[stage] == 'beta':
+        return f'beta-{major}.{minor}.{patch}-{number}{suffix(revision)}'
+    return f'release-{version}{suffix(revision)}'
+
+
 def valid_tag(tag):
     return (isinstance(tag, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,127}', tag)
             and '..' not in tag and not tag.endswith('.'))

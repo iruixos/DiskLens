@@ -68,6 +68,8 @@ void Navigation::resolve(const Report &r,std::stop_token stop) {
     // A stopped scan may have a small, complete index of partial results.
     // Use its default view rather than applying an interrupted search.
     if (stop.stop_requested()) *this={};
+    if (driveScope) driveScope=DriveScope::select(r,driveScope->hidden,driveScope.get());
+    if (driveScope && volume>=0 && !driveScope->includes(volume)) volume=-1;
     if (!r.includeSnapshots) {
         if (filter.category.history) filter.category={};
         filter.advanced.source=AdvancedFilters::Both;
@@ -78,7 +80,7 @@ void Navigation::resolve(const Report &r,std::stop_token stop) {
         filter.advanced.upper={};
         filter.advanced.sizeMetric=SizeMetric::Allocated;
     }
-    rows=ItemModel::collect(r,query,filter,volume,r.stopped?std::stop_token{}:stop);
+    rows=ItemModel::collect(r,query,filter,volume,r.stopped?std::stop_token{}:stop,driveScope);
     if (!saved || stop.stop_requested()) return;
 
     // Compare raw names before reconstructing paths. Row numbers, ordering
@@ -116,6 +118,9 @@ void Navigation::resolve(const Report &r,std::stop_token stop) {
 
 void Navigation::restore(QTreeView *tree,QTreeView *items) const {
     restoreView(drives,tree,*static_cast<TreeModel*>(tree->model()));
+    restoreItems(items);
+}
+void Navigation::restoreItems(QTreeView *items) const {
     restoreView(all,items,*static_cast<ItemModel*>(items->model()));
 }
 }

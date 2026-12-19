@@ -63,7 +63,7 @@ ItemRows ItemModel::setReport(const Report *r,ItemRows rows,bool reverse,SizeMet
 }
 
 void ItemModel::filter(const QString &name,ItemFilter filter,int volume) {
-    apply(report?collect(*report,name,filter,volume):ItemRows{});
+    apply(report?collect(*report,name,filter,volume,{},result.driveScope):ItemRows{});
 }
 
 void ItemModel::apply(ItemRows rows) {
@@ -73,6 +73,7 @@ void ItemModel::apply(ItemRows rows) {
 QModelIndex ItemModel::forNode(Id id,int column) const {
     if (!report || column<0 || column>=Columns || id>=report->items.size() || report->items[id].has(Root)) return {};
     if (result.volume>=0 && int(report->items[id].volume)!=result.volume) return {};
+    if (result.driveScope && !result.driveScope->contains(*report,id)) return {};
     if (!result.inResult.empty() && !result.inResult[id]) return {};
     const auto siblings=rows(visibleParent(id));
     const auto it=std::lower_bound(siblings.begin(),siblings.end(),id,

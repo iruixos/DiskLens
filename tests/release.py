@@ -15,7 +15,7 @@ import run
 ROOT = run.BUILD.parent
 sys.path.insert(0, str(ROOT))
 from package import COMMON, admin_names, build_version, source_files, verify_admin_package
-from releases import EDITIONS, suffix
+from releases import EDITIONS, release_label, suffix
 
 
 def verify_guides(root, version, revision):
@@ -23,7 +23,7 @@ def verify_guides(root, version, revision):
     changelog = (root / "CHANGELOG.md").read_text()
     if changelog.splitlines().count(f"## {version}") != 1:
         raise ValueError(f"Expected one changelog entry for {version}")
-    tag = f"release-{version}{suffix(revision)}"
+    tag = release_label(version, revision)
     image = f"DiskLens-{version}-x86_64{suffix(revision)}.AppImage"
     sources = (f"DiskLens-{version}-source.zip", f"DiskLens-{version}-third-party-sources.tar")
     for name in ("README.md", "UPDATES.md", "THIRD_PARTY.md"):

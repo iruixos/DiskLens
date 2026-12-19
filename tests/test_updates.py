@@ -85,6 +85,15 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(UpdateError):
                 releases.order(bad, 1)
 
+    def test_beta_label_and_channel(self):
+        self.assertEqual(releases.release_label("1.1.0beta1", 1), "beta-1.1.0-1")
+        self.assertEqual(releases.release_label("1.1.0beta2", 1), "beta-1.1.0-2")
+        self.assertEqual(releases.release_label("1.1.0beta2", 2), "beta-1.1.0-2-r2")
+        self.assertEqual(releases.channel_for("1.1.0beta1"), "preview")
+        self.assertEqual(releases.release_label("1.1.0", 1), "release-1.1.0")
+        self.assertLess(releases.order("1.0.0", 1), releases.order("1.1.0beta1", 1))
+        self.assertLess(releases.order("1.1.0beta1", 1), releases.order("1.1.0", 1))
+
     def atom(self, *hrefs):
         entries = ''.join(f'<entry><title>Fake 9.9.9</title><link rel="alternate" href="{href}"/></entry>'
                           for href in hrefs)

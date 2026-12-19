@@ -1,21 +1,21 @@
-# DiskLens 1.0.0 licences and source code
+# DiskLens 1.1.0beta1 licences and source code
 
 DiskLens and its optional admin helper are © 2026 iruixos, released under the MIT licence in `LICENSE`. This includes the portions adapted from iruixos LinkWatch and Vocum. The bundled third-party software keeps its own copyright and licence terms.
 
 ## Downloads
 
-Get both source archives from the [DiskLens 1.0.0 release](https://github.com/iruixos/DiskLens/releases/tag/release-1.0.0). You can also use [the source file list](docs/source-files.tsv) to download individual components. Each row gives the component name, source version, relative path, byte count, SHA-256 and download URL.
+Get both source archives from the [DiskLens 1.1.0beta1 release](https://github.com/iruixos/DiskLens/releases/tag/beta-1.1.0-1). You can also use [the source file list](docs/source-files.tsv) to download individual components. Each row gives the component name, source version, relative path, byte count, SHA-256 and download URL.
 
 | File | Contents |
 | --- | --- |
-| `DiskLens-1.0.0-source.zip` | Desktop, scanner, helper, update client, packaging scripts, build and test instructions, pinned AppImage launcher and notices |
-| `DiskLens-1.0.0-third-party-sources.tar` | Source packages for the bundled libraries, AppImage runtime sources, build instructions, package inventory and checksums |
+| `DiskLens-1.1.0beta1-source.zip` | Desktop, scanner, helper, update client, packaging scripts, build and test instructions, pinned AppImage launcher and notices |
+| `DiskLens-1.1.0beta1-third-party-sources.tar` | Source packages for the bundled libraries, AppImage runtime sources, build instructions, package inventory and checksums |
 
 You only need the AppImage to run DiskLens. To inspect the third-party sources, verify the downloads against the release’s `SHA256SUMS` and unpack the tar in a fresh directory.
 
 ```sh
-tar -xf DiskLens-1.0.0-third-party-sources.tar
-cd DiskLens-1.0.0-third-party-sources
+tar -xf DiskLens-1.1.0beta1-third-party-sources.tar
+cd DiskLens-1.1.0beta1-third-party-sources
 sha256sum -c SHA256SUMS
 ```
 
@@ -26,7 +26,7 @@ DiskLens uses the shared Qt 6.8.2 libraries and plugins under the [GNU Lesser Ge
 To use your own compatible Qt build, extract a trusted copy of the AppImage in an empty folder. Replace the appropriate shared libraries in `squashfs-root/usr/lib/` and the matching plugins in `squashfs-root/usr/lib/qt6/plugins/`. Run `./squashfs-root/AppRun` as your normal user. You can also compile the native desktop against a different Qt installation using the instructions in the source ZIP. A native build loads the system’s libraries.
 
 ```sh
-./DiskLens-1.0.0-x86_64.AppImage --appimage-extract
+./DiskLens-1.1.0beta1-x86_64.AppImage --appimage-extract
 ls squashfs-root/usr/share/licenses
 cat squashfs-root/usr/share/doc/disklens/PORTABLE-PACKAGES.tsv
 ```

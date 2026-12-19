@@ -137,20 +137,39 @@ struct DirectFolder {
     bool operator==(const DirectFolder &) const=default;
 };
 
-struct Report {
-    bool targeted=false;
-    std::string folder;
-    const std::string &scanRoot(size_t volume) const {return folder.empty()?volumes[volume].path:folder;}
+// Preserve the same bounded leaders for a mount and for the whole report.
+// A large drive can occupy every position in the combined rankings.
+struct ReportStats {
     struct Ranking {
         std::vector<Id> dirs,files,independent;
         std::vector<DirectFolder> direct;
         void addDirect(DirectFolder folder);
     };
     Ranking live,history,apparentLive,apparentHistory;
+    Ranking &ranking(bool snapshots,SizeMetric metric) {
+        if (metric==SizeMetric::Apparent) return snapshots?apparentHistory:apparentLive;
+        return snapshots?history:live;
+    }
     const Ranking &ranking(bool snapshots,SizeMetric metric) const {
         if (metric==SizeMetric::Apparent) return snapshots?apparentHistory:apparentLive;
         return snapshots?history:live;
     }
+    FileBreakdown fileTypes;
+    std::array<std::array<Id,typeCount>,2> indexedFiles{};
+    void clearIndex() {
+        indexedFiles={};
+        live={}; history={}; apparentLive={}; apparentHistory={};
+    }
+};
+
+struct Report : ReportStats {
+    bool targeted=false;
+    std::string folder;
+    const std::string &scanRoot(size_t volume) const {return folder.empty()?volumes[volume].path:folder;}
+    // Populated on multi-mount scans. Older helpers can only supply the
+    // retained file names and direct contents for individual mounts.
+    std::vector<ReportStats> byMount;
+    bool collectedByMount=false;
     // Old helpers only provide indexed rows for the two new rankings.
     bool collectedRankings=false;
     bool indexedRanking(DirectoryMode mode) const {
@@ -159,9 +178,6 @@ struct Report {
             if (v.hiddenDirs || (mode==DirectoryMode::Direct && v.hiddenFiles)) return true;
         return false;
     }
-    FileBreakdown fileTypes;
-    // Count the drill-down rows separately only when the index is condensed.
-    std::array<std::array<Id,typeCount>,2> indexedFiles{};
     std::vector<Volume> volumes;
     std::vector<MountTotals> perVolume;
     std::vector<ExcludedMount> excluded;

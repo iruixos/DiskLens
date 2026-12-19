@@ -10,6 +10,7 @@ namespace lens {
 // A rescan bookmarks paths for the worker to resolve in the new report.
 // Returning to the same standard report can reuse its row IDs directly.
 struct Navigation {
+    DriveFilter driveScope;
     struct Bookmark {
         Volume mount;
         std::string path;
@@ -39,5 +40,6 @@ struct Navigation {
                   bool sameReport=false,Id mapParent=none,Id mapItem=none);
     void resolve(const Report &,std::stop_token);
     void restore(QTreeView *tree,QTreeView *items) const;
+    void restoreItems(QTreeView *items) const;
 };
 }
