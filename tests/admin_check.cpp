@@ -1116,7 +1116,8 @@ int main(int argc,char **argv) {
             for (int i=1;i<int(Theme::Count);++i) {
                 themes->button(i)->click();
                 auto image=banner->grab().toImage();
-                assert(theme::current()==Theme(i) && image.pixelColor(1,image.height()-2)==colors.gold);
+                const auto stripe=Theme(i)==Theme::Skyline?QColor("#f5b52f"):colors.gold;
+                assert(theme::current()==Theme(i) && image.pixelColor(1,image.height()-2)==stripe);
                 assert(banner->accessibleName().contains("Admin results") && mode->isChecked());
                 assert(firstFolder->accessibleName()==name);
             }

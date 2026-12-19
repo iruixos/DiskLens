@@ -119,7 +119,16 @@ const Palette palettes[]={
         "#57e8ae","#ffb481","#ff979e","#ffde84",
         "#8394a9",
         {"#ffc440","#69bcff","#ab94ff","#57e8ae","#ff966e","#35d4ee","#ff8ba1","#aada85","#ffab7b","#57d5c4","#bac4ef","#a3b4cb"},
-        {"#654c22","#283868","#285c48","#503264","#195669","#662e3c"}}
+        {"#654c22","#283868","#285c48","#503264","#195669","#662e3c"}},
+    {"Skyline",
+        "#f1f7fe","#ffffff","#e7f1fd","#ccdef2","#bdd3eb","#d5eaff",
+        "#0b203e","#244065","#405978",
+        "#d70721","#d5091d","#cf0914",
+        "#0048ae","#004d9f","#005690","#003987",
+        "#00614d","#86410a","#af1022","#8c4000",
+        "#627d9c",
+        {"#0044be","#d30715","#564bad","#9e5000","#02659e","#005da5","#682f93","#007578","#bc1b43","#1963b3","#77581a","#435a72"},
+        {"#80c0ff","#a1e9f7","#ffbcb0","#b0b4ff","#ffe192","#cbdcf2"}},
 };
 static_assert(std::size(palettes)==size_t(Theme::Count));
 Palette active=palettes[0];
@@ -475,6 +484,19 @@ void apply(Theme id,unsigned highlight) {
         QLineEdit, QComboBox { background:#191c21; }
         )");
     }
+    if (id==Theme::Skyline) {
+        css.replace(QRegularExpression(R"(border(?:-(?:top|bottom)-(?:left|right))?-radius:\s*\d+px)"),
+                    "border-radius:2px");
+        css+=QStringLiteral(R"(
+        QTabBar#tabs::tab:selected {color:#c60019; border-bottom:3px solid #df061c;}
+        QPushButton { background:#ffffff; font-weight:500; border-color:#7e9ab9; }
+        QPushButton:hover { border-color:#0059cf; background:#e3efff; }
+        QPushButton#scan, QPushButton#startTarget, QPushButton#saveSettings {font-weight:600; color:#ffffff;}
+        QFrame#card, QFrame#mapSide { border:1px solid #bfd7f1; }
+        QHeaderView::section {background:#e5f0ff; color:#133964;}
+        )");
+    }
+
     const auto gradient=QStringLiteral("qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %1,stop:0.5 %2,stop:1 %3)");
     auto tint=[&](QColor c,double fraction){return mix(colors.panel,c,fraction).name();};
     css.replace("@brand",gradient.arg(colors.accent.name(),colors.middle.name(),colors.end.name()))

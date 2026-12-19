@@ -36,7 +36,7 @@ constexpr auto themeEnd=uiEnd+themePrefix.size()+2; // one digit and a newline
 // Keep the original length and offsets, even when returning to a legacy
 // theme. Earlier builds leave an unrecognised record untouched.
 constexpr std::string_view extended="DL.theme.2=";
-constexpr std::string_view themeKeys="0123456AUGSD";
+constexpr std::string_view themeKeys="0123456AUGSDK";
 constexpr std::string_view hex="0123456789abcdef";
 static_assert(extended.size()+std::string_view("D,ffc440\n").size()==themeEnd-uiEnd);
 static_assert(themeKeys.size()==size_t(Theme::Count));

@@ -1,5 +1,14 @@
 # DiskLens release notes
 
+## 1.1.0beta11
+
+**Skyline** brings a blue city skyline, white rooftops and red highlights to DiskLens. Try it in **Settings → Themes**, first in the third row.
+
+- The top left tile now holds both **iruixos Dark** and **iruixos Light**. Click either side of the diagonal or use the Left and Right arrow keys.
+- All 13 themes fit in the same 12 tiles. Preview a theme, then choose **Save settings** to keep it or **Cancel** to go back.
+
+Beta 11 keeps your current theme and any custom highlight for The Developer. The 1.0.0 admin helper remains compatible.
+
 ## 1.1.0beta10
 
 **Faster results on large scans.** Beta 10 sorts files by size faster and reuses that order for unchanged files when you rescan.

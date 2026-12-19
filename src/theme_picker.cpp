@@ -22,15 +22,20 @@ namespace {
 // state. The preview image is decorative. Each choice has a readable label.
 class GridChoice : public QRadioButton {
     int columns;
-    bool hitButton(const QPoint &point) const override { return rect().contains(point); }
+    virtual int vertical(int index, int rows) const { return index + rows * columns; }
+    bool hitButton(const QPoint &point) const override {
+        return rect().contains(point) && (mask().isEmpty() || mask().contains(point));
+    }
     void keyPressEvent(QKeyEvent *event) override {
-        int index = group()->id(this);
+        // The buttons are added in visual order. IDs stay tied to saved preferences.
+        const auto choices = group()->buttons();
+        int index = choices.indexOf(this);
         switch (event->key()) {
         case Qt::Key_Home:
             index = 0;
             break;
         case Qt::Key_End:
-            index = group()->buttons().size() - 1;
+            index = choices.size() - 1;
             break;
         case Qt::Key_Left:
             --index;
@@ -39,16 +44,16 @@ class GridChoice : public QRadioButton {
             ++index;
             break;
         case Qt::Key_Up:
-            index -= columns;
+            index = vertical(index, -1);
             break;
         case Qt::Key_Down:
-            index += columns;
+            index = vertical(index, 1);
             break;
         default:
             QRadioButton::keyPressEvent(event);
             return;
         }
-        if (auto next = group()->button(index)) {
+        if (auto next = choices.value(index)) {
             next->setFocus(Qt::TabFocusReason);
             next->click();
         }
@@ -63,20 +68,65 @@ protected:
 };
 
 constexpr int themeColumns = 3;
+constexpr Theme order[] = {
+    Theme::Dark, Theme::Light, Theme::Terminal, Theme::Glacier,
+    Theme::Solar, Theme::Ultraviolet, Theme::Contrast,
+    Theme::Skyline, Theme::Atlas, Theme::Aurora,
+    Theme::Graphite, Theme::SeaGlass, Theme::Developer,
+};
+static_assert(std::size(order) == size_t(Theme::Count));
+constexpr int tileHeight = 78;
+
+class IruixosTile final : public QWidget {
+    QRadioButton *dark, *light;
+    void resizeEvent(QResizeEvent *) override {
+        const int middle = width() / 2, tilt = slant(width());
+        const int top = middle + tilt, bottom = middle - tilt;
+        // Complementary masks give the two radios one shared, clickable diagonal.
+        const QRegion left(QPolygon{{0, 0}, {top, 0}, {bottom, height()}, {0, height()}});
+        dark->setGeometry(0, 0, top, height());
+        light->setGeometry(bottom, 0, width() - bottom, height());
+        dark->setMask(left);
+        light->setMask(QRegion(rect()).subtracted(left).translated(-bottom, 0));
+    }
+
+public:
+    static int slant(int width) { return qMin(13, width / 10); }
+    IruixosTile(QRadioButton *dark, QRadioButton *light) : dark(dark), light(light) {
+        setObjectName("iruixosTile");
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        setFixedHeight(tileHeight);
+        dark->setParent(this);
+        light->setParent(this);
+    }
+};
+
 class ThemeChoice final : public GridChoice {
     Theme id;
     QPixmap sample;
     QColor previous;
+    int vertical(int index, int rows) const override {
+        // Left/right visit both halves. Up/down move by a whole row of tiles.
+        const int cell = qMax(0, index - 1) + rows * themeColumns;
+        return cell > 0 ? cell + 1 : cell;
+    }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const auto frame = QRectF(rect()).adjusted(1, 1, -1, -1);
-        QPainterPath path;
-        path.addRoundedRect(frame, theme::radius(9), theme::radius(9));
-        p.setClipPath(path);
-        p.fillRect(rect(), isChecked() ? colors.selection : colors.raised);
-        QSize art(width(), height() - 31);
+        const bool dark = id == Theme::Dark, split = dark || id == Theme::Light;
         const auto &preview = theme::palette(id);
+        const auto &base = split ? preview : colors;
+        const auto frame = split ? parentWidget()->rect().translated(-pos()) : rect();
+        const int tilt = split ? IruixosTile::slant(frame.width()) : 0;
+        QPainterPath path;
+        path.addRoundedRect(QRectF(frame).adjusted(1, 1, -1, -1), theme::radius(9), theme::radius(9));
+        p.setClipPath(path);
+        p.fillRect(rect(), isChecked() ? base.selection : base.raised);
+
+        // Centre the lens in each half without squeezing the artwork.
+        const int h = height() - 31;
+        const int centre = dark ? width() / 2 : (width() + tilt) / 2;
+        const QSize art(split ? qMax(width(), centre + qRound(h * 1.39)) : width(), h);
         if (previous != preview.accent || sample.size() != art * devicePixelRatioF() ||
             sample.devicePixelRatio() != devicePixelRatioF()) {
             sample = themePreview(id, art, devicePixelRatioF());
@@ -84,31 +134,44 @@ class ThemeChoice final : public GridChoice {
         }
         p.drawPixmap(0, 0, sample);
         const int n = int(preview.mapTiles.size());
+        const int inset = 2 * tilt * (height() - h - 5) / height();
+        const int start = dark ? 0 : inset, span = width() - inset;
         for (int i = 0; i < n; ++i)
-            p.fillRect(i * width() / n, art.height(), (i + 1) * width() / n - i * width() / n, 5,
-                       preview.mapTiles[i]);
+            p.fillRect(start + i * span / n, h, (i + 1) * span / n - i * span / n, 5, preview.mapTiles[i]);
         if (isChecked()) {
-            p.setPen(QPen(colors.page, 1.4));
-            p.setBrush(colors.link);
-            p.drawEllipse(QPointF(16, 16), 9, 9);
-            p.setPen(QPen(colors.page, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            p.drawPolyline(QPolygonF{{12, 16}, {15, 19}, {20, 13}});
+            p.save();
+            const bool compact = split && width() < 94;
+            const int inset = compact ? 11 : split ? 14 : 16;
+            p.translate(id == Theme::Light ? width() - inset : inset, inset);
+            if (compact) p.scale(.8, .8);
+            p.setPen(QPen(base.page, 1.4));
+            p.setBrush(base.link);
+            p.drawEllipse(QPointF(), 9, 9);
+            p.setPen(QPen(base.page, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawPolyline(QPolygonF{{-4, 0}, {-1, 3}, {4, -3}});
+            p.restore();
         }
         auto face = font();
         face.setWeight(isChecked() ? QFont::DemiBold : QFont::Medium);
         face.setUnderline(hasFocus());
+        const int labelWidth = width() - 2 * tilt;
+        const auto label = split && labelWidth < 83 ? (dark ? "Dark" : "Light") : text();
         int px = 13;
         do {
             face.setPixelSize(px--);
-        } while (px >= 11 && QFontMetrics(face).horizontalAdvance(text()) > width() - 6);
+        } while (px >= 11 && QFontMetrics(face).horizontalAdvance(label) > labelWidth - 6);
         p.setFont(face);
-        p.setPen(colors.ink);
-        p.drawText(0, height() - 27, width(), 26, Qt::AlignCenter, text());
+        p.setPen(base.ink);
+        p.drawText(dark ? 0 : tilt, height() - 27, dark ? labelWidth : width() - tilt, 26, Qt::AlignCenter, label);
         p.setClipping(false);
         p.setBrush(Qt::NoBrush);
-        const auto edge = hasFocus() ? colors.warning : isChecked() || underMouse() ? colors.link : colors.control;
+        const auto edge = hasFocus() ? base.warning : isChecked() || underMouse() ? base.link : base.control;
         p.setPen(QPen(edge, hasFocus() || isChecked() ? 2. : 1.));
         p.drawPath(path);
+        if (split) {
+            p.setPen(QPen(edge, isChecked() || hasFocus() ? 4. : 2.));
+            p.drawLine(dark ? width() : 2 * tilt, 1, dark ? labelWidth : 0, height() - 1);
+        }
     }
 
 public:
@@ -116,7 +179,8 @@ public:
         setObjectName("theme" + QString::number(int(id)));
         setAccessibleDescription(
             "Theme preview. Use the arrow keys to choose a theme. Cancel restores the previous theme.");
-        setFixedHeight(78);
+        setFixedHeight(tileHeight);
+        if (id == Theme::Dark || id == Theme::Light) setToolTip(text());
     }
 };
 
@@ -284,10 +348,17 @@ ThemePicker::ThemePicker() : group(new QButtonGroup(this)) {
     box->setSpacing(10);
     auto grid = new QGridLayout;
     grid->setSpacing(8);
-    for (int i = 0; i < int(Theme::Count); ++i) {
-        auto button = new ThemeChoice(Theme(i));
-        group->addButton(button, i);
-        grid->addWidget(button, i / themeColumns, i % themeColumns);
+    auto choice = [this](Theme id) {
+        auto button = new ThemeChoice(id);
+        group->addButton(button, int(id));
+        return button;
+    };
+    auto dark = choice(order[0]);
+    auto light = choice(order[1]);
+    grid->addWidget(new IruixosTile(dark, light), 0, 0);
+    for (int i = 2; i < int(std::size(order)); ++i) {
+        const int cell = i - 1;
+        grid->addWidget(choice(order[i]), cell / themeColumns, cell % themeColumns);
     }
     box->addLayout(grid);
     customize = new QPushButton;

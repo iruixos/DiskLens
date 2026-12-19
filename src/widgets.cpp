@@ -147,9 +147,12 @@ public:
     }
     void paint(QPainter *p,const QRect &area,QIcon::Mode mode,QIcon::State state) override {
         const int side=qMin(area.width(),area.height());
-        const bool selectedTab=theme::developer() && state==QIcon::On && mark!=Symbol::Shield;
-        paintSymbol(*p,mark,mode==QIcon::Disabled?colors.muted:selectedTab?colors.page:colors.*tint,
-                    area.left()+(area.width()-side)/2,area.top()+(area.height()-side)/2,side);
+        const bool selectedTab=state==QIcon::On && mark!=Symbol::Shield;
+        auto ink=colors.*tint;
+        if (mode==QIcon::Disabled) ink=colors.muted;
+        else if (selectedTab && theme::developer()) ink=colors.page;
+        else if (selectedTab && theme::current()==Theme::Skyline) ink=colors.accent;
+        paintSymbol(*p,mark,ink,area.left()+(area.width()-side)/2,area.top()+(area.height()-side)/2,side);
     }
 };
 
@@ -314,6 +317,15 @@ void Summary::paintEvent(QPaintEvent *) {
         p.fillRect(card.translated(4,4),QColor("#101215"));
         p.fillRect(card,QColor("#141619"));
         p.fillRect(card.adjusted(3,3,-3,-3),colors.panel);
+    } else if (theme::current()==Theme::Skyline) {
+        p.setBrush(colors.panel);p.setPen(colors.border);
+        p.drawRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5));
+        const qreal h=height(),w=width();
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor("#f1f7fe"));
+        p.drawPolygon(QPolygonF{{w-124,h-1},{w-70,1},{w-1,1},{w-1,h-1}});
+        p.setBrush(QColor("#e2effe"));
+        p.drawPolygon(QPolygonF{{w-70,h-1},{w-16,1},{w-1,1},{w-1,h-1}});
     } else {
         p.setBrush(colors.panel);p.setPen(colors.border);
         p.drawRoundedRect(rect().adjusted(0,0,-1,-1),14,14);
@@ -445,8 +457,9 @@ void Rank::paintEvent(QPaintEvent *) {
     if (ratio>0) {
         const auto length=std::max(4.,w*ratio);
         QLinearGradient g(34,0,34+length,0);
-        g.setColorAt(0,folder?colors.end:colors.accent);
-        g.setColorAt(1,accent);
+        const bool skyline=theme::current()==Theme::Skyline;
+        g.setColorAt(0,skyline?QColor("#0066ea"):folder?colors.end:colors.accent);
+        g.setColorAt(1,skyline?QColor("#45b8ff"):accent);
         p.setBrush(g);p.drawRoundedRect(QRectF(34,barY,length,4),theme::radius(2),theme::radius(2));
     }
 }

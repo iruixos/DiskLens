@@ -24,6 +24,15 @@ QByteArray artwork(const QString &path,Theme id) {
     tint("#f527a5",c.accent);
     tint("#fb4a79",c.middle);
     tint("#ff923e",c.end);
+    if (id==Theme::Skyline) {
+        tint("#ff3cac",QColor("#ff3c3c"));
+        tint("#ff617f",QColor("#ec102a"));
+        tint("#ff994a",QColor("#c90011"));
+        tint("#ffcc8c",QColor("#ceeaff"));
+        tint("#ff9db2",Qt::white);
+        for (auto value : {"#201520","#43182e","#291927"}) tint(value,c.ink);
+        return svg;
+    }
     const bool light=theme::light(id);
     const bool atlas=id==Theme::Atlas,sea=id==Theme::SeaGlass;
     tint("#ff3cac",atlas?QColor("#3d9e83"):sea?QColor("#36cdc0"):light?QColor("#f32886"):c.accent);
@@ -40,6 +49,52 @@ QByteArray artwork(const QString &path,Theme id) {
 QColor alpha(QColor color,int opacity) {
     color.setAlpha(opacity);
     return color;
+}
+
+const QColor adminStripe("#f5b52f");
+
+// Keep the title and the admin badge on white. Crop the skyline between
+// two slanted panels so the lens stays visible at every header width.
+void paintSkyline(QPainter &p,QSize size,int reserved,bool admin) {
+    const auto w=size.width(),h=size.height();
+    static const QImage city(QStringLiteral(":/skyline.png"));
+    p.fillRect(0,0,w,h,Qt::white);
+    if (city.isNull() || h<=0 || w<=reserved) return;
+    p.save();
+    p.setClipRect(0,0,w,h,Qt::IntersectClip);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    const qreal H=h,W=w;
+    const qreal angle=H*.58;
+    const qreal a=reserved?reserved+H*.035:-angle-H*.45;
+    const qreal b=W-1.41*H;
+    const qreal left=qMax(0.,a-1),right=b+angle+2.;
+    const qreal span=qMax(1.,right-left);
+    const qreal srcWidth=std::clamp(span/H*354.,360.,qreal(city.width()));
+    const qreal sx=(city.width()-srcWidth)*.61;
+    const QRectF dest(left,0,span,H);
+    const auto wide=std::clamp((span/H-6.6)/4.,0.,1.);
+    p.drawImage(dest,city,QRectF(sx,258.+32*wide,srcWidth,419.-58*wide));
+    QLinearGradient sky(0,0,0,H*.58);
+    sky.setColorAt(0,QColor(0,44,189,156));
+    sky.setColorAt(1,QColor(0,73,216,0));
+    p.fillRect(dest,sky);
+    p.setPen(Qt::NoPen);
+    auto face=[&](qreal x,qreal limit,QColor color) {
+        p.setBrush(color);
+        p.drawPolygon(QPolygonF{{x,H},{x+angle,0},{limit+angle,0},{limit,H}});
+    };
+    if (reserved) {
+        face(-2*H,a+.24*H,QColor(209,239,255,104));
+        face(-2*H,a+.115*H,QColor(215,239,255,205));
+        face(-2*H,a+.04*H,Qt::white);
+        face(a+.04*H,a+.086*H,QColor(admin?adminStripe:QColor("#e8001d")));
+    }
+    face(b-.16*H,W+1,QColor(226,243,255,116));
+    face(b-.065*H,W+1,QColor(232,245,255,203));
+    face(b,W+1,Qt::white);
+    QSvgRenderer disk(artwork(":/disklens.svg",Theme::Skyline));
+    disk.render(&p,QRectF(W-H*.86,H*.166,H*.668,H*.668));
+    p.restore();
 }
 
 void spark(QPainter &p,QPointF point,QColor color,double size) {
@@ -177,6 +232,7 @@ QPixmap canvas(QSize size,qreal scale) {
 void paintHeaderArtwork(QPainter &p,QSize size,Theme id,int reserved,bool admin) {
     const auto &c=theme::palette(id);
     const auto w=size.width(),h=size.height();
+    if (id==Theme::Skyline) return paintSkyline(p,size,reserved,admin);
     const bool contrast=id==Theme::Contrast;
     const auto start=admin?c.gold:c.accent, middle=admin?c.gold:c.middle, end=admin?c.gold:c.end;
     const bool blocks=id==Theme::Developer;
@@ -324,7 +380,7 @@ void BrandHeader::renderBanner() {
         paintSymbol(p,Symbol::Admin,label,badge.x()+11,badge.y()+7,18);
         p.setPen(label);
         p.drawText(badge.adjusted(36,0,-8,0),Qt::AlignLeft|Qt::AlignVCenter,text);
-        p.fillRect(QRectF(0,h,w,3),colors.gold);
+        p.fillRect(QRectF(0,h,w,3),variant==Theme::Skyline?adminStripe:colors.gold);
     } else {
         p.fillRect(QRectF(0,h,w,3),theme::brand({0,0},{qreal(w),0}));
     }

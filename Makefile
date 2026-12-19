@@ -121,7 +121,7 @@ test-update-pilot:
 APP_VERSION := $(shell sed -n 's/.*constexpr auto version="\(.*\)";/\1/p' src/window.hpp)
 ADMIN_RESOURCE := $(wildcard build/admin-$(APP_VERSION).qrc)
 ADMIN_PACKAGES := $(if $(ADMIN_RESOURCE),$(wildcard build/disklens-admin-$(APP_VERSION)-* build/disklens-admin_$(APP_VERSION)-*))
-build/assets.cpp: Makefile src/window.hpp assets/resources.qrc $(wildcard assets/*.svg assets/licenses/*) assets/LICENSE-iruixos.txt $(wildcard packaging/appimage/runtime-licenses/*) $(ADMIN_RESOURCE) $(ADMIN_PACKAGES)
+build/assets.cpp: Makefile src/window.hpp assets/resources.qrc $(wildcard assets/*.svg assets/*.png assets/licenses/*) assets/LICENSE-iruixos.txt $(wildcard packaging/appimage/runtime-licenses/*) $(ADMIN_RESOURCE) $(ADMIN_PACKAGES)
 	@mkdir -p build
 	SOURCE_DATE_EPOCH=1704067200 $(RCC) -name disklens assets/resources.qrc $(ADMIN_RESOURCE) -o $@
 build/assets.o: build/assets.cpp

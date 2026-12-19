@@ -178,7 +178,8 @@ public:
             p.setBrush(theme::track());
             p.drawRoundedRect(QRectF(x,y,end-x,6),theme::radius(3),theme::radius(3));
             if (ratio>0) {
-                if (!external) p.setBrush(theme::brand({double(x),0},{double(end),0}));
+                if (theme::current()==Theme::Skyline && !external) p.setBrush(QColor("#004dc9"));
+                else if (!external) p.setBrush(theme::brand({double(x),0},{double(end),0}));
                 else p.setBrush(accent);
                 p.drawRoundedRect(QRectF(x,y,(end-x)*ratio,6),theme::radius(3),theme::radius(3));
             }

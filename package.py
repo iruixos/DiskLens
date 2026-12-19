@@ -31,7 +31,7 @@ DOCUMENTATION = ["README.md", "CHANGELOG.md", "UPDATES.md", "LICENSE", "THIRD_PA
     "sort-changes", "sort-items", "sort-tree",
     "theme-contrast", "theme-ultraviolet", "theme-terminal",
     "theme-light", "theme-solar", "theme-glacier", "theme-atlas", "theme-aurora", "theme-graphite",
-    "theme-sea-glass", "theme-developer", "developer-highlight")), "docs/circular-preview.gif"]
+    "theme-sea-glass", "theme-developer", "theme-skyline", "skyline-home", "developer-highlight")), "docs/circular-preview.gif"]
 COMMON = ["assets/LICENSE-iruixos.txt", "assets/disklens.desktop", "assets/disklens.svg", *DOCUMENTATION]
 
 # Only the packaging tools and direct helper dependencies belong in the
@@ -42,6 +42,7 @@ ARCH_BUILD_PACKAGES = ("pacman", "fakeroot", "libarchive", "coreutils", "bash", 
 
 def source_files(root):
     patterns = ("src/*.cpp", "src/*.hpp", "assets/*.svg", "assets/resources.qrc", "assets/licenses/*",
+                "assets/skyline.png", "assets/skyline-rooftops.png",
                 "sign_updates.py", "packaging/updater/*.py", "packaging/updater/public.pem",
                 "packaging/admin/PKGBUILD", "packaging/admin/build.py", "packaging/admin/*.service",
                 "packaging/admin/control", "packaging/admin/daemon-reload", "packaging/admin/*.spec",

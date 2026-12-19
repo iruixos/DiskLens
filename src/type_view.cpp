@@ -196,7 +196,7 @@ class TypeView::Ring final : public QWidget {
         p.setRenderHint(QPainter::Antialiasing);
         p.setBrush(colors.panel);
         p.setPen(colors.border);
-        p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),10,10);
+        p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),theme::radius(10),theme::radius(10));
         if (!view.report) return;
         p.translate(width()*.5,height()*.5);
         const double r=radius(),inner=.69*r;

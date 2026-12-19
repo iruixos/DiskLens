@@ -383,12 +383,16 @@ def progress_choices(build, base, env):
     inode = path.stat().st_ino
     launch("classic", "--settings", "developer")
     assert path.read_bytes() == plain + extended + b"D,3e81f6\n"
-    launch("classic", "--settings", "theme", "--expect-theme", "11")
+    launch("classic", "--settings", "skyline", "--expect-theme", "11")
+    assert path.read_bytes() == plain + extended + b"K,3e81f6\n"
+    launch("classic", "--settings", "cancel", "--expect-theme", "12")
+    assert path.read_bytes() == plain + extended + b"K,3e81f6\n"
+    launch("classic", "--settings", "theme", "--expect-theme", "12")
     assert path.read_bytes() == plain + extended + b"6,3e81f6\n"
     launch("classic", "--settings", "reset", "--expect-theme", "6")
     assert path.read_bytes() == legacy + default_profile + default_ui + theme + b"0\n"
     assert path.stat().st_ino == inode
-    for index, key in enumerate("AUGSD", 7):
+    for index, key in enumerate("AUGSDK", 7):
         record = plain + extended + key.encode() + b",ffc440\n"
         path.write_bytes(record)
         launch("classic", "--settings", "load", "--expect-theme", str(index))

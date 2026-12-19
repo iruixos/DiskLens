@@ -292,6 +292,42 @@ void choose(Window &w,Theme id) {
     });
 }
 
+void checkSplit(QDialog *dialog,QButtonGroup *group) {
+    QApplication::processEvents();
+    auto tile=dialog->findChild<QWidget*>("iruixosTile");
+    auto dark=group->button(int(Theme::Dark)),light=group->button(int(Theme::Light));
+    auto next=group->button(int(Theme::Terminal)),last=group->button(int(Theme::Developer));
+    auto skyline=group->button(int(Theme::Skyline)),solar=group->button(int(Theme::Solar));
+    assert(tile && dark->parentWidget()==tile && light->parentWidget()==tile);
+    assert(tile->y()==next->y() && std::abs(tile->width()-next->width())<=1);
+    assert(skyline->x()==tile->x() && skyline->y()>solar->y() && skyline->y()<last->y());
+    assert(last->y()==group->button(int(Theme::Graphite))->y());
+    // At the same x position the top and bottom must choose different radios.
+    const int mid=tile->width()/2;
+    auto click=[&](QPoint point,QAbstractButton *target) {
+        assert(tile->childAt(point)==target);
+        QTest::mouseClick(target,Qt::LeftButton,Qt::NoModifier,target->mapFrom(tile,point));
+        QApplication::processEvents();
+        assert(group->checkedButton()==target && int(theme::current())==group->id(target));
+    };
+    click({mid,tile->height()-9},light);
+    // Dragging across the seam must cancel, even within overlapping bounds.
+    QTest::mousePress(dark,Qt::LeftButton,Qt::NoModifier,dark->mapFrom(tile,QPoint(mid,8)));
+    QTest::mouseRelease(dark,Qt::LeftButton,Qt::NoModifier,dark->mapFrom(tile,QPoint(mid,tile->height()-9)));
+    assert(group->checkedButton()==light);
+    click({mid,8},dark);
+    click({tile->width()-12,12},light);
+    QTest::keyClick(light,Qt::Key_Down);
+    assert(group->checkedButton()==solar);
+    QTest::keyClick(solar,Qt::Key_Up);
+    assert(group->checkedButton()==dark);
+    QTest::keyClick(dark,Qt::Key_Down);
+    assert(group->checkedButton()==solar);
+    QTest::keyClick(solar,Qt::Key_Down);
+    assert(group->checkedButton()==skyline);
+    click({12,tile->height()-12},dark);
+}
+
 void checkTheme(Window &w,QButtonGroup *group,Theme id) {
     QApplication::processEvents();
     auto button=group->button(int(id));
@@ -311,7 +347,15 @@ void checkTheme(Window &w,QButtonGroup *group,Theme id) {
     auto header=w.findChild<QWidget*>("brandHeader");
     assert(header->accessibleName().contains("Admin selected"));
     auto image=header->grab().toImage();
-    assert(image.pixelColor(1,image.height()-2)==c.gold);
+    assert(image.pixelColor(1,image.height()-2)==(id==Theme::Skyline?QColor("#f5b52f"):c.gold));
+    if (id==Theme::Skyline) {
+        // Catch missing resources in both source builds and portable packages.
+        const auto sky=image.pixelColor(image.width()*7/10,image.height()/10);
+        assert(sky.blue()>sky.red()+60);
+        auto home=w.findChild<QLabel*>("readyTitle")->parentWidget()->grab().toImage();
+        const auto roof=home.pixelColor(home.width()/20,home.height()*94/100);
+        assert(roof.blue()>roof.red()+8);
+    }
     // Check the entire fade edge independently of the title and badge glyphs.
     // Normal, admin and wide fallback fonts all use the same background.
     for (int x:{200,214,374,408}) {
@@ -395,7 +439,7 @@ void checkDial(Theme id) {
     QTest::qWait(50);
     assert(still==dial.grab().toImage());
     dial.beginScan(QApplication::windowIcon(),false,false);
-    if (id==Theme::Dark || id==Theme::Light) {
+    if (id==Theme::Dark || id==Theme::Light || id==Theme::Skyline) {
         QTest::qWait(70);
         assert(still!=dial.grab().toImage());
     }
@@ -464,18 +508,21 @@ void testThemes(const Inventory &drives,void (*preview)(QWidget &)) {
     const auto retainedIcon=button("target")->icon();
     const auto original=retainedIcon.pixmap(30,30).toImage();
     edit(w,[&](QDialog *d,QButtonGroup *group){
-        auto first=group->checkedButton();
-        first->setFocus(Qt::TabFocusReason);
-        for (int i=0;i<int(Theme::Count);++i) {
-            if (i) QTest::keyClick(group->button(i-1),Qt::Key_Right);
-            checkContrast(Theme(i));
-            checkTheme(w,group,Theme(i));
+        checkSplit(d,group);
+        group->checkedButton()->setFocus(Qt::TabFocusReason);
+        for (auto id:{Theme::Dark,Theme::Light,Theme::Terminal,Theme::Glacier,
+                      Theme::Solar,Theme::Ultraviolet,Theme::Contrast,
+                      Theme::Skyline,Theme::Atlas,Theme::Aurora,
+                      Theme::Graphite,Theme::SeaGlass,Theme::Developer}) {
+            if (id!=Theme::Dark) QTest::keyClick(group->checkedButton(),Qt::Key_Right);
+            checkContrast(id);
+            checkTheme(w,group,id);
             assert(group->checkedButton()->hasFocus());
             for (auto area:d->findChildren<QScrollArea*>()) if (area->isVisible()) {
                 assert(!area->horizontalScrollBar()->maximum());
                 assert(!area->verticalScrollBar()->maximum());
             }
-            assert((retainedIcon.pixmap(30,30).toImage()==original)==(i==0));
+            assert((retainedIcon.pixmap(30,30).toImage()==original)==(id==Theme::Dark));
         }
         QTest::keyClick(group->checkedButton(),Qt::Key_Left);
         assert(theme::current()==Theme::SeaGlass);
@@ -538,6 +585,8 @@ void testThemes(const Inventory &drives,void (*preview)(QWidget &)) {
         for (auto area:d->findChildren<QScrollArea*>()) if (area->isVisible())
             assert(!area->horizontalScrollBar()->maximum());
         pages->setCurrentRow(1);
+        checkSplit(d,group);
+        group->button(int(Theme::Skyline))->click();
         d->findChild<QPushButton*>("restoreDefaults")->click();
         checkTheme(w,group,Theme::Dark);
         for (auto area:d->findChildren<QScrollArea*>()) if (area->isVisible()) {

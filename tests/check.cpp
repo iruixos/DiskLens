@@ -2204,9 +2204,10 @@ static int checkPreference(int argc,char **argv) {
             assert(check("reducedMotion")->isChecked()==old.reducedMotion);
             assert(check("protectSleep")->isChecked()==old.protectSleep);
             assert(check("protectShutdown")->isChecked()==old.protectShutdown);
-            if (action=="theme" || action=="cancel") {
-                themes->button(int(Theme::Light))->click();
-                assert(theme::current()==Theme::Light && preference.load()==old);
+            if (action=="theme" || action=="skyline" || action=="cancel") {
+                auto choice=action=="skyline"?Theme::Skyline:Theme::Light;
+                themes->button(int(choice))->click();
+                assert(theme::current()==choice && preference.load()==old);
             }
             if (action=="race") {
                 auto other=old;
@@ -2240,16 +2241,17 @@ static int checkPreference(int argc,char **argv) {
                 combo("sizeUnits")->setCurrentIndex(1);
                 for (auto id:{"reducedMotion","hideFolders"}) check(id)->setChecked(true);
                 for (auto id:{"percentages","protectSleep","protectShutdown"}) check(id)->setChecked(false);
-            } else assert(action=="load" || action=="rank" || action=="theme");
+            } else assert(action=="load" || action=="rank" || action=="theme" || action=="skyline");
             if (action=="cancel" || action=="load" || action=="rank") d->reject();
             else d->findChild<QPushButton*>("saveSettings")->click();
         });
         w.findChild<QPushButton*>("settings")->click();
         assert(locks.sleep==-1 && locks.shutdown==-1);
         if (action=="cancel") assert(theme::current()==old.theme && preference.load()==old);
-        if (action=="theme") {
-            assert(theme::current()==Theme::Light);
-            assert(preference.load().theme==(old.remember && preference.writable()?Theme::Light:old.theme));
+        if (action=="theme" || action=="skyline") {
+            auto choice=action=="skyline"?Theme::Skyline:Theme::Light;
+            assert(theme::current()==choice);
+            assert(preference.load().theme==(old.remember && preference.writable()?choice:old.theme));
         }
         if (action=="developer") assert(preference.load().highlight==0x3e81f6);
         if (action=="reset") assert(theme::current()==Theme::Dark && w.findChild<QAction*>("circular")->isChecked());

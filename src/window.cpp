@@ -134,6 +134,23 @@ public:
 
 namespace {
 enum Page { Overview, DriveTree, AllItems, Map, Types, Changes, Scanning, Ready };
+class RooftopPanel final : public QFrame {
+    void paintEvent(QPaintEvent *event) override {
+        QFrame::paintEvent(event);
+        if (theme::current()!=Theme::Skyline) return;
+        static const QImage roof(QStringLiteral(":/skyline-rooftops.png"));
+        if (roof.isNull() || width()<3 || height()<3) return;
+        QPainter p(this);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        const auto room=rect().adjusted(1,1,-1,-1);
+        const double h=room.height();
+        const double view=std::min(h,room.width()*.61);
+        const double sourceH=std::clamp(view*roof.width()/room.width(),roof.height()*.79,double(roof.height()));
+        p.drawImage(QRectF(room.left(),room.top()+h-view,room.width(),view),roof,
+                    QRectF(0,roof.height()-sourceH,roof.width(),sourceH));
+    }
+};
+
 class StatusLabel final : public QLabel {
     void paintEvent(QPaintEvent *event) override {
         const auto rect=contentsRect();
@@ -1583,7 +1600,7 @@ void Window::setProfileEnabled(bool enabled) {
 }
 
 QWidget *Window::readyPage() {
-    auto panel=new QFrame;
+    auto panel=new RooftopPanel;
     panel->setObjectName("card");
     // Keep scan controls centred when an update appears or disappears.
     auto grid=new QGridLayout(panel);

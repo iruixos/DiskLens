@@ -217,7 +217,10 @@ public:
         p->setClipRect(area);
         p->fillRect(area,selected?colors.selection:
             (opt.state&QStyle::State_MouseOver || view.hovered==index.row())?colors.raised:colors.panel);
-        if (selected || view.hovered==index.row()) p->fillRect(area.left(),area.top()+4,3,area.height()-8,accent);
+        if (selected || view.hovered==index.row()) {
+            const auto stripe=selected && theme::current()==Theme::Skyline?colors.accent:accent;
+            p->fillRect(area.left(),area.top()+4,3,area.height()-8,stripe);
+        }
         paintSymbol(*p,symbol(level,id),accent,area.left()+11,area.top()+7,16);
         auto text=area.adjusted(34,4,-11,-4);
         p->setFont(face(opt.font,13,QFont::DemiBold));
@@ -448,11 +451,23 @@ class StorageMap::Canvas final : public QWidget {
         p.save();
         p.setClipRect(cell);
         QLinearGradient fill(cell.topLeft(),cell.bottomRight());
-        fill.setColorAt(0,base);
-        fill.setColorAt(1,theme::mix(base,colors.page,active?.1:.35));
-        auto border=theme::current()==Theme::Contrast?ink:theme::mix(base,ink,.51);
-        if (active) border=hasFocus()?colors.gold:theme::mix(ink,colors.ink,.45);
-        const auto stroke=active?2.25:1.;
+        const bool skyline=theme::current()==Theme::Skyline;
+        QColor border;
+        if (skyline) {
+            // A diagonal highlight follows the angle of the skyline header.
+            fill.setColorAt(0,theme::mix(base,colors.panel,.29));
+            fill.setColorAt(.55,theme::mix(base,colors.panel,.12));
+            fill.setColorAt(.554,theme::mix(base,colors.panel,.05));
+            fill.setColorAt(1,base);
+            border=active?colors.error:theme::mix(base,ink,.27);
+        } else {
+            fill.setColorAt(0,base);
+            fill.setColorAt(1,theme::mix(base,colors.page,active?.1:.35));
+            border=theme::current()==Theme::Contrast?ink:theme::mix(base,ink,.51);
+            if (active) border=theme::mix(ink,colors.ink,.45);
+        }
+        if (active && hasFocus()) border=colors.gold;
+        const auto stroke=active?(skyline?3.:2.25):1.;
         p.setPen(QPen(border,stroke));
         p.setBrush(fill);
         auto radius=theme::radius(qMin(8.,qMin(cell.width(),cell.height())/4));
