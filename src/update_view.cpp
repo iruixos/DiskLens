@@ -1,6 +1,7 @@
 // Adapted from iruixos Vocum and LinkWatch under assets/LICENSE-iruixos.txt.
 #include "update_view.hpp"
 #include "brandcredit.hpp"
+#include "axi.hpp"
 #include "window.hpp"
 
 #include <QAbstractItemView>
@@ -114,7 +115,7 @@ void VersionButton::setReducedMotion(bool value) {
 }
 
 void VersionButton::refreshMotion() {
-    const bool run=ready && isVisible() && !window()->isMinimized() && !reducedMotion && allowsMotion(*this);
+    const bool run=ready && !theme::developer() && isVisible() && !window()->isMinimized() && !reducedMotion && allowsMotion(*this);
     if (run && pulse.state()!=QAbstractAnimation::Running) pulse.start();
     if (!run) pulse.stop();
     update();
@@ -125,7 +126,9 @@ void VersionButton::paintEvent(QPaintEvent *) {
     p.setRenderHint(QPainter::Antialiasing);
     const bool active=underMouse() || hasFocus();
     const double amount=pulse.state()==QAbstractAnimation::Running?pulse.currentValue().toDouble():.5;
-    if (ready) {
+    if (ready && theme::developer()) {
+        axi::diamond(p,{width()-7.,height()/2.},5,colors.good);
+    } else if (ready) {
         p.setPen(Qt::NoPen);
         p.setBrush(theme::mix(colors.link,colors.good,amount));
         const qreal r=2.6+1.5*amount;
@@ -152,10 +155,16 @@ void VersionButton::paintEvent(QPaintEvent *) {
     } else {
         f.setUnderline(active || ready);
         p.setFont(f);
-        p.setPen(ready?theme::mix(colors.link,colors.ink,amount):active?colors.link:colors.muted);
+        p.setPen(ready && !theme::developer()?theme::mix(colors.link,colors.ink,amount):active || ready?colors.link:colors.muted);
         p.drawText(rect().adjusted(2,0,-11,0),align,text());
     }
     if (hasFocus()) {
+        if (theme::developer()) {
+            p.setPen(QPen(colors.link,axi::hairline));
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(rect().adjusted(1,1,-1,-1));
+            return;
+        }
         p.setPen(QPen(colors.warning,1,Qt::DotLine));
         p.setBrush(Qt::NoBrush);
         p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),4,4);
@@ -243,7 +252,8 @@ public:
         p->drawText(text,Qt::AlignLeft|Qt::AlignVCenter,label);
         const int start=text.left()+p->fontMetrics().horizontalAdvance(label)+12;
         if (start<text.right()) {
-            p->setPen(theme::mix(colors.panel,tint,.45));
+            if (theme::developer()) p->setPen(QPen(axi::rule,axi::hairline));
+            else p->setPen(theme::mix(colors.panel,tint,.45));
             p->drawLine(start,text.center().y(),text.right(),text.center().y());
         }
         p->restore();

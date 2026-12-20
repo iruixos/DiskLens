@@ -6,7 +6,7 @@ namespace lens {
 // Stable indices in the optional theme record. Append new themes before Count.
 enum class Theme { Dark, Terminal, Glacier, Solar, Ultraviolet, Contrast, Light,
                    Atlas, Aurora, Graphite, SeaGlass, Developer, Skyline, Count };
-inline constexpr unsigned defaultHighlight=0xffc440;
+inline constexpr unsigned defaultHighlight=0xffc53d;
 
 enum class Indicator { Classic, Circular, Pyramid, DiskStack };
 struct IndicatorOption { const char *id, *title; };

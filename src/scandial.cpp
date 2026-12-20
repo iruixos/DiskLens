@@ -2,6 +2,7 @@
 #include "pyramid.hpp"
 #include "disk_stack.hpp"
 #include "theme.hpp"
+#include "axi.hpp"
 #include <QPainter>
 #include <cmath>
 
@@ -82,6 +83,19 @@ void ScanDial::drawFace(int diameter) {
     const QColor primary=admin?colors.gold:colors.accent;
     const QColor edge=admin?colors.gold:colors.link;
     const auto style=theme::current();
+    if (theme::developer()) {
+        p.setPen(QPen(axi::outline,axi::panelBorder));
+        p.setBrush(axi::ground);
+        p.drawEllipse(ring(92));
+        p.setBrush(axi::surface);
+        p.drawEllipse(ring(68));
+        for (int i=0;i<12;++i) {
+            axi::diamond(p,{80,0},6,axi::faint);
+            p.rotate(30);
+        }
+        emblem.paint(&p,QRect(-35,-35,70,70));
+        return;
+    }
     QRadialGradient halo(0,0,109);
     halo.setColorAt(0,colors.page);
     halo.setColorAt(.48,colors.page);
@@ -140,6 +154,13 @@ void ScanDial::paintEvent(QPaintEvent *) {
 
     // The scan discovers files as it goes, so the sweeps indicate activity.
     const QColor accent=admin?colors.gold:colors.accent;
+    if (theme::developer()) {
+        p.rotate(-60+120*t);
+        p.setPen(QPen(accent,8,Qt::SolidLine,Qt::FlatCap));
+        p.drawArc(ring(80),0,90*16);
+        axi::diamond(p,{80,0},11,accent);
+        return;
+    }
     const QColor lead=admin?theme::mix(colors.gold,colors.ink,.45):colors.end;
     const QColor light=admin?colors.gold:colors.link;
     p.save();

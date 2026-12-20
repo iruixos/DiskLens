@@ -2173,6 +2173,8 @@ static int checkPreference(int argc,char **argv) {
     w.show();
     assert(w.findChild<QAction*>(args.at(2))->isChecked());
     assert(theme::current()==preference.load().theme && w.palette().color(QPalette::Window)==colors.page);
+    if (args.contains("--expect-highlight"))
+        assert(preference.load().highlight==args.at(args.indexOf("--expect-highlight")+1).toUInt(nullptr,16));
     if (args.contains("--expect-theme"))
         assert(int(theme::current())==args.at(args.indexOf("--expect-theme")+1).toInt());
     if (args.contains("--settings")) {
@@ -2220,7 +2222,7 @@ static int checkPreference(int argc,char **argv) {
                 QTimer::singleShot(0,d,[&]{
                     auto highlight=d->findChild<QDialog*>("highlightDialog");
                     assert(highlight && QApplication::activeModalWidget()==highlight);
-                    highlight->findChild<QButtonGroup*>("highlightPresets")->button(0)->click();
+                    highlight->findChild<QButtonGroup*>("highlightPresets")->button(1)->click();
                     highlight->findChild<QPushButton*>("highlightApply")->click();
                 });
                 d->findChild<QPushButton*>("customizeHighlight")->click();
@@ -2253,7 +2255,7 @@ static int checkPreference(int argc,char **argv) {
             assert(theme::current()==choice);
             assert(preference.load().theme==(old.remember && preference.writable()?choice:old.theme));
         }
-        if (action=="developer") assert(preference.load().highlight==0x3e81f6);
+        if (action=="developer") assert(preference.load().highlight==0x3b82f6);
         if (action=="reset") assert(theme::current()==Theme::Dark && w.findChild<QAction*>("circular")->isChecked());
         if (action=="pyramid") assert(w.findChild<QAction*>("pyramid")->isChecked());
         if (action=="disk-stack") assert(w.findChild<QAction*>("disk-stack")->isChecked());

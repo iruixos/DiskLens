@@ -1,4 +1,5 @@
 #include "settings.hpp"
+#include "axi.hpp"
 #include "background.hpp"
 #include "desktop.hpp"
 #include "header.hpp"
@@ -153,6 +154,7 @@ void licences(QWidget *owner) {
     notices->addItem("Qt, bundled libraries and source code",":/licenses/Libraries.txt");
     notices->addItem("GNU Lesser General Public License  ·  v3",":/licenses/LGPL-3");
     notices->addItem("GNU General Public License  ·  v3",":/licenses/GPL-3");
+    notices->addItem("Axi design and icons",":/licenses/Axi.txt");
     for (auto name:QDir(":/runtime").entryList(QDir::Files))
         notices->addItem("AppImage runtime  ·  "+name,":/runtime/"+name);
     layout->addWidget(notices);
@@ -167,7 +169,8 @@ void licences(QWidget *owner) {
             const QString revision=packageRevision>1?QString("-r%1").arg(packageRevision):QString{};
             // Match packaging/updater/releases.py for numbered beta tags.
             const auto build=QString::fromLatin1(version);
-            const auto tag=build.contains("beta")?"beta-"+QString(build).replace("beta","-"):"release-"+build;
+            const auto tag=build.contains("beta")?"beta-"+QString(build).replace("beta","-"):
+                           "release-"+QString(build).replace("rc","-rc");
             body+=QString("\nhttps://github.com/iruixos/DiskLens/releases/tag/%1%2\n"
                           "DiskLens-%3-source.zip\nDiskLens-%3-third-party-sources.tar\n").arg(tag,revision,build);
         }
@@ -224,7 +227,7 @@ std::optional<SettingsEdit> editSettings(QWidget *parent,Settings initial,Deskto
     auto pages=new QStackedWidget;
     body->addWidget(pages,1);
     auto page=[&](const QString &title,Symbol symbol,const QString &summary) {
-        sections->addItem(new QListWidgetItem(icon(symbol,&Palette::link),title));
+        sections->addItem(new QListWidgetItem(navigationIcon(symbol,&Palette::link),title));
         auto area=new QScrollArea;
         area->setFrameShape(QFrame::NoFrame);
         area->setWidgetResizable(true);
@@ -277,6 +280,7 @@ std::optional<SettingsEdit> editSettings(QWidget *parent,Settings initial,Deskto
     style->setSizePolicy(QSizePolicy::Minimum,QSizePolicy::Fixed);
     auto reduced=check(look,"reducedMotion","Reduce motion",
                        "Keep the indicator and footer still. Live readings continue.");
+    QObject::connect(reduced,&QCheckBox::toggled,&dialog,axi::setReducedMotion);
     row->addWidget(indicatorPreview(style,reduced,themes,themeName,thumbnail));
     row->addLayout(look,1);
     auto sizing=card(appearance);
@@ -469,6 +473,7 @@ std::optional<SettingsEdit> editSettings(QWidget *parent,Settings initial,Deskto
     QObject::connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
     QObject::connect(save,&QPushButton::clicked,&dialog,&QDialog::accept);
     if (dialog.exec()!=QDialog::Accepted) {
+        axi::setReducedMotion(initial.reducedMotion);
         theme::apply(initial.theme,initial.highlight);
         return {};
     }

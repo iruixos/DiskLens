@@ -41,7 +41,7 @@ class ChangeView;
 class Comparison;
 class DriveDashboard;
 inline constexpr auto version="1.1.0rc1";
-inline constexpr int packageRevision=2;
+inline constexpr int packageRevision=3;
 using SystemCall=std::function<QDBusPendingCall(const QDBusMessage &)>;
 class Window : public QWidget {
     friend class Updates;

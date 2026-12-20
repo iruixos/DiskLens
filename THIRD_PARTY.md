@@ -4,9 +4,11 @@ The Debian 13 build generates Wayland client bindings from the system `wayland-p
 
 DiskLens and its optional admin helper are © 2026 iruixos, released under the MIT licence in `LICENSE`. This includes the portions adapted from iruixos LinkWatch and Vocum. The bundled third-party software keeps its own copyright and licence terms.
 
+**The Developer** adapts the [Axi design guidelines](https://github.com/darkharasho/axi-design/blob/c1aee40d7e7cc64ab363607dabdc8ab017ff86d8/docs/RULES.md), [accent presets](https://github.com/darkharasho/axi-design/blob/c1aee40d7e7cc64ab363607dabdc8ab017ff86d8/accents.json) and icons by darkharasho. The Axi and Lucide notices appear in **Settings → About → Licences**, in `assets/licenses/Axi.txt` in the source and native archives and in `usr/share/licenses/disklens/Axi.txt` inside the AppImage.
+
 ## Downloads
 
-Get both source archives from the [DiskLens 1.1.0 RC1 revision 2 release](https://github.com/iruixos/DiskLens/releases/tag/release-1.1.0-rc1-r2). You can also use [the source file list](docs/source-files.tsv) to download individual components. Each row gives the component name, source version, relative path, byte count, SHA-256 and download URL.
+Get both source archives from the [DiskLens 1.1.0 RC1 revision 3 release](https://github.com/iruixos/DiskLens/releases/tag/release-1.1.0-rc1-r3). You can also use [the source file list](docs/source-files.tsv) to download individual components. Each row gives the component name, source version, relative path, byte count, SHA-256 and download URL.
 
 | File | Contents |
 | --- | --- |
@@ -28,7 +30,7 @@ DiskLens uses the shared Qt 6.8.2 libraries and plugins under the [GNU Lesser Ge
 To use your own compatible Qt build, extract a trusted copy of the AppImage in an empty folder. Replace the appropriate shared libraries in `squashfs-root/usr/lib/` and the matching plugins in `squashfs-root/usr/lib/qt6/plugins/`. Run `./squashfs-root/AppRun` as your normal user. You can also compile the native desktop against a different Qt installation using the instructions in the source ZIP. A native build loads the system’s libraries.
 
 ```sh
-./DiskLens-1.1.0rc1-x86_64-r2.AppImage --appimage-extract
+./DiskLens-1.1.0rc1-x86_64-r3.AppImage --appimage-extract
 ls squashfs-root/usr/share/licenses
 cat squashfs-root/usr/share/doc/disklens/PORTABLE-PACKAGES.tsv
 ```

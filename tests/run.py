@@ -382,18 +382,26 @@ def progress_choices(build, base, env):
     path.write_bytes(plain + theme + b"0\n")
     inode = path.stat().st_ino
     launch("classic", "--settings", "developer")
-    assert path.read_bytes() == plain + extended + b"D,3e81f6\n"
+    assert path.read_bytes() == plain + extended + b"D,3b82f6\n"
     launch("classic", "--settings", "skyline", "--expect-theme", "11")
-    assert path.read_bytes() == plain + extended + b"K,3e81f6\n"
+    assert path.read_bytes() == plain + extended + b"K,3b82f6\n"
     launch("classic", "--settings", "cancel", "--expect-theme", "12")
-    assert path.read_bytes() == plain + extended + b"K,3e81f6\n"
+    assert path.read_bytes() == plain + extended + b"K,3b82f6\n"
     launch("classic", "--settings", "theme", "--expect-theme", "12")
-    assert path.read_bytes() == plain + extended + b"6,3e81f6\n"
+    assert path.read_bytes() == plain + extended + b"6,3b82f6\n"
     launch("classic", "--settings", "reset", "--expect-theme", "6")
     assert path.read_bytes() == legacy + default_profile + default_ui + theme + b"0\n"
     assert path.stat().st_ino == inode
+    # A saved R2 swatch remains an explicit RGB, including the former default.
+    for rgb in ("ffc440", "3e81f6", "000000"):
+        record = plain + extended + f"D,{rgb}\n".encode()
+        path.write_bytes(record)
+        launch("classic", "--settings", "cancel", "--expect-theme", "11", "--expect-highlight", rgb)
+        assert path.read_bytes() == record
+        launch("classic", "--settings", "theme")
+        assert path.read_bytes() == plain + extended + f"6,{rgb}\n".encode()
     for index, key in enumerate("AUGSDK", 7):
-        record = plain + extended + key.encode() + b",ffc440\n"
+        record = plain + extended + key.encode() + b",ffc53d\n"
         path.write_bytes(record)
         launch("classic", "--settings", "load", "--expect-theme", str(index))
         assert path.read_bytes() == record
@@ -506,7 +514,9 @@ def run(build=BUILD, environment=None):
         create(base, "Restricted/Home/Document", "readable via own folder")
         (base / "Restricted").chmod(0o111)
         try:
-            data = subprocess.check_output([build / "check"], cwd=tmp, env=env, timeout=60)
+            # One process exercises all themes and renders 88 screenshots.
+            # Allow for software rendering at fractional desktop scales.
+            data = subprocess.check_output([build / "check"], cwd=tmp, env=env, timeout=120)
         finally:
             (base / "Restricted").chmod(0o700)
         assert before == fingerprint(base)

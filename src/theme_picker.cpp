@@ -1,6 +1,7 @@
 #include "theme_picker.hpp"
 #include "header.hpp"
 #include "theme.hpp"
+#include "axi.hpp"
 #include <QButtonGroup>
 #include <QDialog>
 #include <QGridLayout>
@@ -146,7 +147,8 @@ class ThemeChoice final : public GridChoice {
             if (compact) p.scale(.8, .8);
             p.setPen(QPen(base.page, 1.4));
             p.setBrush(base.link);
-            p.drawEllipse(QPointF(), 9, 9);
+            if (theme::developer()) axi::diamond(p, {}, 11, colors.accent);
+            else p.drawEllipse(QPointF(), 9, 9);
             p.setPen(QPen(base.page, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             p.drawPolyline(QPolygonF{{-4, 0}, {-1, 3}, {4, -3}});
             p.restore();
@@ -165,8 +167,10 @@ class ThemeChoice final : public GridChoice {
         p.drawText(dark ? 0 : tilt, height() - 27, dark ? labelWidth : width() - tilt, 26, Qt::AlignCenter, label);
         p.setClipping(false);
         p.setBrush(Qt::NoBrush);
-        const auto edge = hasFocus() ? base.warning : isChecked() || underMouse() ? base.link : base.control;
-        p.setPen(QPen(edge, hasFocus() || isChecked() ? 2. : 1.));
+        const auto edge = hasFocus() ? (theme::developer() ? base.ink : base.warning)
+                                     : isChecked() || underMouse() ? base.link : base.control;
+        p.setPen(QPen(theme::developer() && !hasFocus() && !isChecked() && !underMouse() ? axi::outline : edge,
+                      theme::developer() ? axi::controlBorder : hasFocus() || isChecked() ? 2. : 1.));
         p.drawPath(path);
         if (split) {
             p.setPen(QPen(edge, isChecked() || hasFocus() ? 4. : 2.));
@@ -189,10 +193,10 @@ struct Preset {
     unsigned rgb;
 };
 constexpr Preset presets[] = {
-    {"Electric Blue", 0x3e81f6}, {"Electric Cyan", 0x27d1ee},      {"Refined Cyan", 0x5eacd4},
-    {"Warm Amber", 0xf59d22},    {"Emerald Mint", 0x37d298},       {"Rose Pink", 0xf4415e},
-    {"Violet", 0x8a5cf6},        {"Crimson Red", 0xef4646},        {"Slate Silver", 0x92a2b6},
-    {"Ocean Teal", 0x1bb7a5},    {"Amber Gold", defaultHighlight}, {"Bronze", 0xd39f20}};
+    {"Axi Gold", defaultHighlight}, {"Electric Blue", 0x3b82f6}, {"Refined Cyan", 0x5eadd5},
+    {"Amber Warm", 0xf59e0b},       {"Emerald Mint", 0x34d399},  {"Rose Pink", 0xf43f5e},
+    {"Violet Purple", 0x8b5cf6},    {"Crimson Red", 0xef4444},   {"Slate Silver", 0x94a3b8},
+    {"Teal Ocean", 0x14b8a6},       {"Gold Bronze", 0xd4a017},   {"Electric Cyan", 0x22d3ee}};
 constexpr int presetColumns = 4;
 
 QString hexName(unsigned rgb) { return QColor::fromRgb(rgb).name().toUpper(); }
@@ -201,20 +205,12 @@ class Swatch final : public GridChoice {
     const QColor tint;
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
-        const auto box = rect().adjusted(1, 1, -5, -5);
-        p.fillRect(box.translated(4, 4), QColor("#101215"));
-        p.fillRect(box, isChecked() || underMouse() ? colors.raised : colors.panel);
-        p.setPen(QPen(isChecked() ? colors.accent : underMouse() ? colors.control : QColor("#141619"), 3));
-        p.drawRect(box);
-        const auto bar = box.adjusted(11, 10, -11, -30);
+        const auto box = axi::control(p, rect(), isChecked() ? colors.raised : colors.panel,
+                                      true, axi::lift(*this), isDown(), hasFocus());
+        const auto bar = box.adjusted(10, 9, -10, -30);
         p.fillRect(bar, tint);
-        if (isChecked()) {
-            p.fillRect(bar.right() - 18, bar.center().y() - 8, 17, 17, colors.page);
-            p.setPen(QPen(colors.ink, 2));
-            const auto x = bar.right() - 10, y = bar.center().y();
-            p.drawPolyline(QPolygon{{x - 5, y}, {x - 1, y + 4}, {x + 5, y - 4}});
-        }
-        p.setPen(colors.ink);
+        if (isChecked()) axi::diamond(p, {qreal(bar.right() - 13), qreal(bar.center().y())}, 9, colors.ink);
+        p.setPen(isChecked() ? colors.link : colors.ink);
         auto f = font();
         f.setWeight(QFont::Bold);
         f.setPixelSize(13);
@@ -268,7 +264,7 @@ unsigned pickHighlight(QWidget *owner, unsigned original) {
     auto field = new QLineEdit;
     field->setObjectName("highlightHex");
     field->setAccessibleName("Custom highlight colour in hexadecimal");
-    field->setPlaceholderText("#FFC440");
+    field->setPlaceholderText(hexName(defaultHighlight));
     field->setFixedWidth(122);
     title->setBuddy(field);
     line->addWidget(title);
@@ -312,7 +308,7 @@ unsigned pickHighlight(QWidget *owner, unsigned original) {
         group->setExclusive(true);
         theme::tone(help, ok ? "" : "warning");
         if (!ok) {
-            help->setText("Enter six hexadecimal digits, for example #3E81F6.");
+            help->setText("Enter six hexadecimal digits, for example #3B82F6.");
             sample->clear();
             return;
         }

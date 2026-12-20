@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "axi.hpp"
 #include "background.hpp"
 #include "wayland_repaints.hpp"
 #include "updates.hpp"
@@ -244,8 +245,8 @@ public:
         if (!index.parent().isValid()) return;
         p->save();
         auto guide=colors.muted;
-        guide.setAlpha(95);
-        p->setPen(guide);
+        if (theme::developer()) p->setPen(QPen(axi::rule,axi::hairline));
+        else {guide.setAlpha(95);p->setPen(guide);}
         const int step=indentation(),mid=area.center().y();
         const int direction=isRightToLeft()?-1:1;
         const int arrow=(isRightToLeft()?area.left():area.right())-direction*(step/2);
@@ -370,7 +371,7 @@ public:
             p->drawRoundedRect(track,theme::radius(2),theme::radius(2));
             if (ratio.toDouble()>0) {
                 track.setWidth(qMax(2.,track.width()*ratio.toDouble()));
-                p->setBrush(item.palette.color(QPalette::Text));
+                p->setBrush(theme::developer()?colors.accent:item.palette.color(QPalette::Text));
                 p->drawRoundedRect(track,theme::radius(2),theme::radius(2));
             }
         }
@@ -407,6 +408,15 @@ public:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
+        if (theme::developer()) {
+            const int y=height()/2;
+            p.fillRect(0,y-13,46,26,hasFocus()?colors.ink:axi::outline);
+            p.fillRect(3,y-10,40,20,isChecked()?(isEnabled()?colors.accent:axi::faint):colors.raised);
+            p.fillRect(isChecked()?25:5,y-8,16,16,axi::outline);
+            p.setPen(!isEnabled()?colors.muted:underMouse()?colors.link:colors.ink);
+            p.drawText(rect().adjusted(53,0,0,0),Qt::AlignVCenter|Qt::AlignLeft,text());
+            return;
+        }
         if (!isEnabled()) p.setOpacity(.58);
         if (hasFocus()) {
             p.setPen(colors.warning);
@@ -418,8 +428,7 @@ public:
         p.drawRoundedRect(2,y-10,37,20,theme::radius(10),theme::radius(10));
         p.setBrush(isChecked()?colors.page:colors.secondary);
         const auto x=isChecked()?29:12;
-        if (theme::developer()) p.drawRect(x-7,y-7,14,14);
-        else p.drawEllipse(QPoint(x,y),7,7);
+        p.drawEllipse(QPoint(x,y),7,7);
         p.setPen(underMouse() && isEnabled()?colors.link:colors.ink);
         p.drawText(rect().adjusted(49,0,0,0),Qt::AlignVCenter|Qt::AlignLeft,text());
     }
@@ -531,6 +540,7 @@ Window::Window(Preferences *preference,std::function<Inventory()> getVolumes, De
     :desktop(std::move(send)),preferences(preference),choices(preference?preference->load():Settings{}),
      activeScale(QApplication::arguments().contains("--system-scale")?100:choices.scale),
      setup(std::move(installer)),systemCall(std::move(request)),provider(std::move(getVolumes)) {
+    axi::setReducedMotion(choices.reducedMotion);
     theme::apply(choices.theme,choices.highlight);
     if (!systemCall) systemCall=[](const QDBusMessage &call){
         return QDBusConnection::systemBus().asyncCall(call,call.isInteractiveAuthorizationAllowed()?125000:3000);
@@ -566,12 +576,12 @@ Window::Window(Preferences *preference,std::function<Inventory()> getVolumes, De
     tabs->setDrawBase(false);
     tabs->setExpanding(false);
     tabs->setCursor(Qt::PointingHandCursor);
-    tabs->addTab(icon(Symbol::Layers,&Palette::link),"Overview");
-    tabs->addTab(icon(Symbol::Disk,&Palette::drive),"Drive tree");
-    tabs->addTab(icon(Symbol::Search,&Palette::folder),"All items");
-    tabs->addTab(icon(Symbol::Map,&Palette::snapshot),"Storage map");
-    tabs->addTab(icon(Symbol::Types,&Palette::link),"File types");
-    tabs->addTab(icon(Symbol::Changes,&Palette::good),"Changes");
+    tabs->addTab(navigationIcon(Symbol::Layers,&Palette::link),"Overview");
+    tabs->addTab(navigationIcon(Symbol::Disk,&Palette::drive),"Drive tree");
+    tabs->addTab(navigationIcon(Symbol::Search,&Palette::folder),"All items");
+    tabs->addTab(navigationIcon(Symbol::Map,&Palette::snapshot),"Storage map");
+    tabs->addTab(navigationIcon(Symbol::Types,&Palette::link),"File types");
+    tabs->addTab(navigationIcon(Symbol::Changes,&Palette::good),"Changes");
     for (int i=0;i<tabs->count();++i) {
         tabs->setTabToolTip(i,i==Changes?"What changed since your last scan?":tabs->tabText(i));
         tabs->setAccessibleTabName(i,tabs->tabText(i));
@@ -855,12 +865,12 @@ void Window::updateToolbar() {
     };
     auto icons=[&](bool compact) {
         if (compact==tabs->tabIcon(0).isNull()) return;
-        tabs->setTabIcon(0,compact?QIcon():icon(Symbol::Layers,&Palette::link));
-        tabs->setTabIcon(1,compact?QIcon():icon(Symbol::Disk,&Palette::drive));
-        tabs->setTabIcon(2,compact?QIcon():icon(Symbol::Search,&Palette::folder));
-        tabs->setTabIcon(3,compact?QIcon():icon(Symbol::Map,&Palette::snapshot));
-        tabs->setTabIcon(4,compact?QIcon():icon(Symbol::Types,&Palette::link));
-        tabs->setTabIcon(5,compact?QIcon():icon(Symbol::Changes,&Palette::good));
+        tabs->setTabIcon(0,compact?QIcon():navigationIcon(Symbol::Layers,&Palette::link));
+        tabs->setTabIcon(1,compact?QIcon():navigationIcon(Symbol::Disk,&Palette::drive));
+        tabs->setTabIcon(2,compact?QIcon():navigationIcon(Symbol::Search,&Palette::folder));
+        tabs->setTabIcon(3,compact?QIcon():navigationIcon(Symbol::Map,&Palette::snapshot));
+        tabs->setTabIcon(4,compact?QIcon():navigationIcon(Symbol::Types,&Palette::link));
+        tabs->setTabIcon(5,compact?QIcon():navigationIcon(Symbol::Changes,&Palette::good));
     };
     // Account for differences between desktop fonts and Qt styles.
     labels(!atHome && width()<920);

@@ -1,6 +1,7 @@
 #include "type_view.hpp"
 #include "column_table.hpp"
 #include "theme.hpp"
+#include "axi.hpp"
 #include <QDateTime>
 #include <QHeaderView>
 #include <QLabel>
@@ -36,6 +37,7 @@ constexpr Category categories[]={
 static_assert(std::size(categories)==typeCount);
 // The Skyline chart can use much brighter colours than the text inside it.
 QColor chartFill(unsigned row) {
+    if (theme::developer()) return colors.accent;
     if (theme::current()!=Theme::Skyline) return colors.categories[row];
     using namespace theme::skyline;
     static const QColor fills[]={
@@ -47,6 +49,7 @@ QColor chartFill(unsigned row) {
 QColor colour(FileType type) {return chartFill(unsigned(type));}
 
 QPen chartEdge(QColor fill) {
+    if (theme::developer()) return QPen(axi::outline,axi::hairline);
     if (theme::current()!=Theme::Skyline) return Qt::NoPen;
     return QPen(theme::mix(fill,colors.ink,.55),1);
 }
@@ -78,6 +81,18 @@ QString share(uint64_t bytes,uint64_t total) {
 QString fileCount(uint64_t n) {return number(n)+(n==1?" file":" files");}
 
 QIcon swatch(QColor ink) {
+    if (theme::developer()) {
+        QIcon icon;
+        for (auto mode:{QIcon::Normal,QIcon::Selected}) {
+            QPixmap dot(24,24);
+            dot.fill(Qt::transparent);
+            QPainter p(&dot);
+            axi::diamond(p,{12,12},10,mode==QIcon::Selected?ink:axi::comparison());
+            p.end();
+            icon.addPixmap(dot,mode);
+        }
+        return icon;
+    }
     QPixmap dot(24,24);
     dot.fill(Qt::transparent);
     QPainter p(&dot);
@@ -116,9 +131,10 @@ public:
         p->setBrush(theme::track());
         p->drawRoundedRect(bar,radius,radius);
         bar.setWidth(width*index.data(Qt::UserRole).toDouble());
-        const auto fill=index.data(Qt::UserRole+1).value<QColor>();
+        const auto fill=theme::developer() && !option.state.testFlag(QStyle::State_Selected)?
+                        axi::comparison():index.data(Qt::UserRole+1).value<QColor>();
         p->setBrush(fill);
-        if (bar.width()>=1) p->setPen(chartEdge(fill));
+        if (bar.width()>=1 && (!theme::developer() || h>=10)) p->setPen(chartEdge(fill));
         p->drawRoundedRect(bar,radius,radius);
         p->restore();
     }
@@ -168,7 +184,14 @@ QString FileSelection::label() const {
 class TypeView::Ring final : public QWidget {
     TypeView &view;
     int hover=-1;
-    double radius() const {return std::min(width(),height())*.45;}
+    QRectF chartArea() const {
+        const int shadow=theme::developer()?axi::panelOffset:0;
+        return QRectF(rect()).adjusted(0,0,-shadow,-shadow);
+    }
+    double radius() const {
+        const auto area=chartArea();
+        return std::min(area.width(),area.height())*.45;
+    }
     // Use the same angles for painting and hit testing. Zero-byte categories
     // remain in the table and receive no artificial area on the ring.
     double fraction(int row) const {
@@ -178,7 +201,7 @@ class TypeView::Ring final : public QWidget {
         return double(scope[unsigned(view.order[row])].bytes)/view.sum.bytes;
     }
     int hit(QPointF pos) const {
-        const auto delta=pos-QPointF(width()*.5,height()*.5);
+        const auto delta=pos-chartArea().center();
         const double length=std::hypot(delta.x(),delta.y());
         if (length<radius()*.69 || length>radius()+5) return -1;
         double angle=std::atan2(delta.x(),-delta.y())/(2*std::numbers::pi);
@@ -211,11 +234,14 @@ class TypeView::Ring final : public QWidget {
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        p.setBrush(colors.panel);
-        p.setPen(colors.border);
-        p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),theme::radius(10),theme::radius(10));
+        if (theme::developer()) axi::panel(p,rect());
+        else {
+            p.setBrush(colors.panel);
+            p.setPen(colors.border);
+            p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),theme::radius(10),theme::radius(10));
+        }
         if (!view.report) return;
-        p.translate(width()*.5,height()*.5);
+        p.translate(chartArea().center());
         const double r=radius(),inner=.69*r;
         auto circle=[](double radius){return QRectF(-radius,-radius,2*radius,2*radius);};
         const auto chosen=view.selection();
@@ -239,8 +265,11 @@ class TypeView::Ring final : public QWidget {
             segment.arcTo(circle(outer),start-gap/2,gap-sweep);
             segment.arcTo(circle(inner),start-sweep+gap/2,sweep-gap);
             segment.closeSubpath();
-            p.fillPath(segment,colour(type));
-            if (theme::current()==Theme::Skyline) p.strokePath(segment,chartEdge(colour(type)));
+            // The slice length carries the quantity. Only the active type
+            // takes the accent, even when the table has been re-sorted.
+            const auto fill=theme::developer() && type!=focus?axi::comparison():colour(type);
+            p.fillPath(segment,fill);
+            if (theme::developer() || theme::current()==Theme::Skyline) p.strokePath(segment,chartEdge(fill));
             start-=sweep;
         }
         auto text=[&](QString value,double y,int size,QColor ink,QFont::Weight weight) {

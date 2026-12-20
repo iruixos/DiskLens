@@ -1,5 +1,6 @@
 #include "storage_map.hpp"
 #include "theme.hpp"
+#include "axi.hpp"
 #include <QAbstractListModel>
 #include <QBoxLayout>
 #include <QContextMenuEvent>
@@ -235,7 +236,7 @@ public:
             p->setPen(colors.secondary);
             p->drawText(text,Qt::AlignBottom|Qt::AlignRight,share(level.size(id),level.total));
         } else p->drawText(text,Qt::AlignBottom|Qt::AlignLeft,"Size unavailable");
-        p->setPen(colors.line);
+        p->setPen(QPen(colors.line,theme::developer()?axi::hairline:1));
         p->drawLine(area.bottomLeft(),area.bottomRight());
         if (opt.state&QStyle::State_HasFocus) {
             p->setPen(colors.gold);
@@ -392,6 +393,14 @@ class StorageMap::Canvas final : public QWidget {
     void preview(QPainter &p,Id node,QRectF area,QColor text,QColor detail) const {
         const auto &level=view.level;
         const bool skyline=theme::current()==Theme::Skyline;
+        const bool developer=theme::developer();
+        // "Other" is drawn on the parent tile. Only the child bands
+        // have their own dark background and therefore need light ink.
+        const auto remainderInk=detail;
+        if (developer) {
+            text=colors.ink;
+            detail=colors.secondary;
+        }
         const auto &r=*level.report;
         if (node+1>=r.starts.size() || area.width()<70 || area.height()<24) return;
         const auto total=level.size(node);
@@ -410,7 +419,8 @@ class StorageMap::Canvas final : public QWidget {
             y+=h;
             p.setPen(Qt::NoPen);
             auto shade=skyline?colors.panel:colors.page;
-            shade.setAlpha(skyline?(n%2?20:48):(n%2?56:91));
+            if (developer) shade=n%2?colors.panel:colors.page;
+            else shade.setAlpha(skyline?(n%2?20:48):(n%2?56:91));
             ++n;
             p.setBrush(shade);
             p.drawRoundedRect(band,theme::radius(4),theme::radius(4));
@@ -418,7 +428,7 @@ class StorageMap::Canvas final : public QWidget {
             p.setFont(face(font(),12,QFont::Medium));
             auto label=band.adjusted(8,0,-8,0);
             if (area.width()>=128) {
-                paintSymbol(p,symbol(level,child),skyline?text:color(level,child),int(label.left()),int(label.center().y())-7,14);
+                paintSymbol(p,symbol(level,child),skyline || developer?text:color(level,child),int(label.left()),int(label.center().y())-7,14);
                 label.setLeft(label.left()+19);
             }
             p.setPen(text);
@@ -435,7 +445,7 @@ class StorageMap::Canvas final : public QWidget {
         }
         if (n && area.bottom()-y>23) {
             p.setFont(face(font(),12));
-            p.setPen(detail);
+            p.setPen(remainderInk);
             p.drawText(QRectF(area.left(),y,area.width(),area.bottom()-y),Qt::AlignCenter,"Other");
         }
     }
@@ -448,16 +458,20 @@ class StorageMap::Canvas final : public QWidget {
         const auto id=level.rows[range.first];
         const bool group=range.group();
         const bool folder=level.branch(id);
-        const auto base=colors.mapTiles[tile.tone];
+        const bool developer=theme::developer();
+        const auto base=developer && active?colors.accent:colors.mapTiles[tile.tone];
         const bool skyline=theme::current()==Theme::Skyline;
-        const auto label=skyline?theme::skyline::tileText(colors,base):colors.ink;
-        const auto ink=skyline?label:group?colors.snapshot:color(level,id);
-        const auto detail=skyline?label:theme::mix(ink,colors.ink,.44);
+        const auto label=developer?(active?axi::outline:axi::tileText(base)):
+                         skyline?theme::skyline::tileText(colors,base):colors.ink;
+        const auto ink=skyline || developer?label:group?colors.snapshot:color(level,id);
+        const auto detail=skyline || developer?label:theme::mix(ink,colors.ink,.44);
         p.save();
         p.setClipRect(cell);
         QLinearGradient fill(cell.topLeft(),cell.bottomRight());
         QColor border;
-        if (skyline) {
+        if (developer) {
+            border=active && hasFocus()?colors.ink:axi::outline;
+        } else if (skyline) {
             // One sharp face parallel to the header, even on narrow tiles.
             // Keep most of the tile at the exact swatch colour.
             const QPointF normal(.8660254,.5);
@@ -471,14 +485,20 @@ class StorageMap::Canvas final : public QWidget {
             border=theme::current()==Theme::Contrast?ink:theme::mix(base,ink,.51);
             if (active) border=theme::mix(ink,colors.ink,.45);
         }
-        if (!skyline && active && hasFocus()) border=colors.gold;
-        const auto stroke=active?(skyline?4.:2.25):1.;
+        if (!skyline && !developer && active && hasFocus()) border=colors.gold;
+        const auto stroke=developer?axi::hairline:active?(skyline?4.:2.25):1.;
         p.setPen(QPen(border,stroke));
-        p.setBrush(fill);
+        p.setBrush(developer?QBrush(base):QBrush(fill));
         auto radius=theme::radius(qMin(8.,qMin(cell.width(),cell.height())/4));
         const auto inset=stroke/2;
         p.drawRoundedRect(cell.adjusted(inset,inset,-inset,-inset),radius,radius);
-        if (skyline && active && qMin(cell.width(),cell.height())>9) {
+        if (developer && active && qMin(cell.width(),cell.height())>12) {
+            // A second edge keeps the selection visible even when the
+            // user's exact highlight is itself one of the map neutrals.
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(axi::outline,axi::hairline));
+            p.drawRect(cell.adjusted(5,5,-5,-5));
+        } else if (skyline && active && qMin(cell.width(),cell.height())>9) {
             // The light inset remains visible even on a navy tile. Dashes
             // distinguish keyboard focus without relying on a third colour.
             p.setBrush(Qt::NoBrush);
@@ -513,7 +533,7 @@ class StorageMap::Canvas final : public QWidget {
             if (!group && folder && cell.height()>=106)
                 preview(p,id,cell.adjusted(7,pad+h+7,-7,-pad-24),label,detail);
             if (text.height()>=h+18) {
-                if (skyline) p.setPen(label);
+                if (skyline || developer) p.setPen(label);
                 p.setFont(face(font(),large?14:12,QFont::Medium));
                 const QString size=amount(range.bytes,view.format);
                 const QString fraction=share(range.bytes,level.total);

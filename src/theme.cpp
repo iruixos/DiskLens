@@ -1,5 +1,8 @@
 #include "theme.hpp"
 #include "widgets.hpp"
+#include "axi.hpp"
+#include <QPushButton>
+#include <QFrame>
 #include <QApplication>
 #include <QPainter>
 #include <QPalette>
@@ -111,15 +114,7 @@ const Palette palettes[]={
         "#658691",
         {"#007983","#32579d","#7841b4","#99520c","#0a7146","#40669a","#9a3073","#447523","#a32944","#006895","#72641b","#5e7079"},
         {"#96e0d0","#b4c8f5","#d2e8a5","#9cdbf0","#e2c0f1","#bceee9"}},
-    {"The Developer",
-        "#1c1e22","#262b35","#2f3440","#414957","#505a69","#3a414f",
-        "#f2f4f8","#d0d7e1","#b1bfce",
-        "#ffc440","#ffc440","#ffc440",
-        "#ffc440","#ffc440","#ffc440","#cac6ff",
-        "#57e8ae","#ffb481","#ff979e","#ffde84",
-        "#8394a9",
-        {"#ffc440","#69bcff","#ab94ff","#57e8ae","#ff966e","#35d4ee","#ff8ba1","#aada85","#ffab7b","#57d5c4","#bac4ef","#a3b4cb"},
-        {"#654c22","#283868","#285c48","#503264","#195669","#662e3c"}},
+    axi::palette(defaultHighlight),
     {"Skyline",
         "#f7fbff","#ffffff","#eaf5ff","#c3d8e8","#b2cce4","#cceaff",
         "#060c1c","#173259","#354d68",
@@ -136,35 +131,36 @@ Palette active=palettes[0];
 Theme selected=Theme::Count;
 unsigned currentHighlight=defaultHighlight;
 
-// Keep the chosen RGB for the swatch. Raise its lightness only as much
-// as needed for text on the different dark surfaces, including map tiles.
-QColor readableTint(QColor sample,double minimumLuminance) {
-    auto linear=[](double v){return v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);};
-    for (int i=0;i<=100;++i) {
-        const auto tint=theme::mix(sample,Qt::white,i/100.);
-        if (.2126*linear(tint.redF())+.7152*linear(tint.greenF())+.0722*linear(tint.blueF())>=minimumLuminance)
-            return tint;
-    }
-    return Qt::white;
-}
-
-Palette developerPalette(unsigned highlight) {
-    auto result=palettes[int(Theme::Developer)];
-    const auto sample=QColor::fromRgb(highlight);
-    result.accent=result.middle=result.end=readableTint(sample,.24);
-    result.link=result.drive=result.folder=readableTint(sample,.46);
-    result.selection=theme::mix(result.panel,result.accent,.10);
-    // Keep the six map fills distinct even when the custom accent matches
-    // another tile. Selection, text and border colours carry the highlight.
-    return result;
-}
-Palette developerColors=developerPalette(defaultHighlight);
+Palette developerColors=palettes[int(Theme::Developer)];
 
 // Keep native checkbox semantics and let Qt lay out the indicator. The tick
 // and partial state must be legible on light backgrounds too.
 class ThemeStyle final : public QProxyStyle {
 public:
     ThemeStyle():QProxyStyle("Fusion") {}
+    // Qt stylesheets have no offset shadow. Intercept only the paint of
+    // these standard controls, retaining their layout and input behaviour.
+    void polish(QWidget *widget) override {
+        QProxyStyle::polish(widget);
+        const auto &name=widget->objectName();
+        if (theme::developer() && (qobject_cast<QPushButton*>(widget) ||
+            (qobject_cast<QFrame*>(widget) && (name=="card" || name=="mapSide" || name=="helperNotice"))))
+            widget->installEventFilter(this);
+    }
+    void unpolish(QWidget *widget) override {
+        widget->removeEventFilter(this);
+        QProxyStyle::unpolish(widget);
+    }
+    bool eventFilter(QObject *object,QEvent *event) override {
+        if (event->type()!=QEvent::Paint || !theme::developer())
+            return QProxyStyle::eventFilter(object,event);
+        if (auto button=qobject_cast<QPushButton*>(object)) axi::button(*button,*baseStyle());
+        else if (auto frame=qobject_cast<QFrame*>(object)) {
+            QPainter p(frame);
+            axi::panel(p,frame->rect());
+        } else return false;
+        return true;
+    }
     void drawPrimitive(PrimitiveElement element,const QStyleOption *opt,QPainter *p,
                        const QWidget *widget=nullptr) const override {
         if (element!=PE_IndicatorCheckBox && element!=PE_IndicatorItemViewItemCheck)
@@ -177,6 +173,16 @@ public:
         p->scale(side/16.,side/16.);
         const bool enabled=opt->state & State_Enabled;
         const bool checked=opt->state & (State_On|State_NoChange);
+        if (theme::developer()) {
+            const auto fill=checked?(enabled?colors.accent:axi::faint):colors.page;
+            p->fillRect(QRectF(0,0,16,16),axi::outline);
+            p->fillRect(QRectF(2.5,2.5,11,11),fill);
+            p->setPen(QPen(axi::outline,2,Qt::SolidLine,Qt::FlatCap,Qt::MiterJoin));
+            if (opt->state & State_NoChange) p->drawLine(4,8,12,8);
+            else if (checked) p->drawPolyline(QPolygonF{{4,8},{7,11},{12,6}});
+            p->restore();
+            return;
+        }
         auto ink=enabled?colors.link:colors.muted;
         p->setPen(QPen(checked?ink:enabled?colors.muted:colors.control,1.4));
         p->setBrush(checked?ink:colors.page);
@@ -216,7 +222,7 @@ void apply(Theme id,unsigned highlight) {
     const bool newTint=highlight!=currentHighlight;
     if (newTint) {
         currentHighlight=highlight;
-        developerColors=developerPalette(highlight);
+        developerColors=axi::palette(highlight);
     }
     if (selected==id && !(newTint && id==Theme::Developer)) return;
     if (selected==Theme::Count) QApplication::setStyle(new ThemeStyle);
@@ -231,7 +237,7 @@ void apply(Theme id,unsigned highlight) {
     palette.setColor(QPalette::Mid,colors.border);
     palette.setColor(QPalette::Dark,colors.control);
     palette.setColor(QPalette::Light,colors.secondary);
-    palette.setColor(QPalette::ToolTipBase,colors.raised);
+    palette.setColor(QPalette::ToolTipBase,developer()?axi::outline:colors.raised);
     palette.setColor(QPalette::ToolTipText,colors.ink);
     palette.setColor(QPalette::Highlight,colors.selection);
     palette.setColor(QPalette::HighlightedText,colors.ink);
@@ -457,33 +463,7 @@ void apply(Theme id,unsigned highlight) {
         // Keep the same box dimensions and hit targets when previewing.
         css.replace(QRegularExpression(R"(border(?:-(?:top|bottom)-(?:left|right))?-radius:\s*\d+px)"),
                     "border-radius:0px");
-        css+=QStringLiteral(R"(
-        QFrame#card, QFrame#mapSide, QFrame#helperNotice {
-            border:3px solid #141619; border-right-width:5px; border-bottom-width:5px;
-        }
-        QFrame#settingsRail { background:#141619; border-right:3px solid #101215; }
-        QFrame#settingsFooter { background:palette(alternate-base); border-top:3px solid #141619; }
-        QListWidget#settingsSections::item { color:@secondary; font-weight:600; }
-        QListWidget#settingsSections::item:selected { background:palette(button); color:palette(link); border-color:palette(link); }
-        QLabel#heading, QLabel#settingsTitle, QLabel#readyTitle, QLabel#profileCaption { font-weight:700; }
-        QTabBar#tabs { background:palette(alternate-base); }
-        QTabBar#tabs::tab { background:palette(alternate-base); border:2px solid transparent; padding:10px 3px; }
-        QTabBar#tabs[tone="compact"]::tab { padding:10px 2px; }
-        QTabBar#tabs::tab:hover { background:palette(button); }
-        QTabBar#tabs::tab:selected { color:#121416; background:@brand; border:2px solid #101215; }
-        QTabBar#tabs::tab:focus { text-decoration:underline; }
-        QTreeView, QHeaderView::section, QPlainTextEdit { border-color:#131519; }
-        QTreeView, QPlainTextEdit { border-width:3px; }
-        QTreeView:focus, QPlainTextEdit:focus { border-color:palette(link); }
-        QPushButton { background:palette(alternate-base); border-color:@control; font-weight:600; }
-        QPushButton:hover { border-color:palette(link); }
-        QPushButton:pressed { background:palette(highlight); }
-        QPushButton:focus, QLineEdit:focus, QComboBox:focus { border-color:palette(link); }
-        QPushButton#highlightApply { background:@brand; color:palette(window); border-color:#141619; }
-        QPushButton#highlightApply:focus { border-color:palette(text); }
-        QPushButton#highlightApply:disabled { background:palette(button); color:@muted; }
-        QLineEdit, QComboBox { background:#191c21; }
-        )");
+        css+=axi::styleSheet();
     }
     if (id==Theme::Skyline) {
         css.replace(QRegularExpression(R"(border(?:-(?:top|bottom)-(?:left|right))?-radius:\s*\d+px)"),
@@ -505,10 +485,10 @@ void apply(Theme id,unsigned highlight) {
     }
 
     const auto gradient=QStringLiteral("qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %1,stop:0.5 %2,stop:1 %3)");
-    auto tint=[&](QColor c,double fraction){return mix(colors.panel,c,fraction).name();};
-    css.replace("@brand",gradient.arg(colors.accent.name(),colors.middle.name(),colors.end.name()))
-       .replace("@bright",gradient.arg(colors.link.name(),colors.drive.name(),colors.folder.name()))
-       .replace("@arrow",light(id)?"chevron-light":"chevron")
+    auto tint=[&](QColor c,double fraction){return developer()?colors.raised.name():mix(colors.panel,c,fraction).name();};
+    css.replace("@brand",developer()?colors.accent.name():gradient.arg(colors.accent.name(),colors.middle.name(),colors.end.name()))
+       .replace("@bright",developer()?colors.accent.name():gradient.arg(colors.link.name(),colors.drive.name(),colors.folder.name()))
+       .replace("@arrow",developer()?"chevron-axi":light(id)?"chevron-light":"chevron")
        .replace("@focus",colors.warning.name()).replace("@good",colors.good.name())
        .replace("@error",colors.error.name()).replace("@gold",colors.gold.name())
        .replace("@muted",colors.muted.name()).replace("@secondary",colors.secondary.name())

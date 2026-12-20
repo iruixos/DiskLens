@@ -5,7 +5,7 @@ CXXFLAGS += -std=c++20 -Wall -Wextra -Wpedantic -pthread -fPIC
 LDLIBS += $(shell pkg-config --libs Qt6Widgets Qt6Svg Qt6DBus libseccomp sm ice) -pthread
 CORE = build/admin.o build/workload.o build/scanner.o build/volumes.o build/guard.o build/target.o build/file_types.o
 RCC ?= $(shell pkg-config --variable=libexecdir Qt6Core)/rcc
-UI = build/theme.o build/tree.o build/items.o build/desktop.o build/brandcredit.o build/assets.o build/header.o build/window.o build/widgets.o build/scandial.o build/logout.o build/preference.o build/navigation.o
+UI = build/axi.o build/theme.o build/tree.o build/items.o build/desktop.o build/brandcredit.o build/assets.o build/header.o build/window.o build/widgets.o build/scandial.o build/logout.o build/preference.o build/navigation.o
 
 UI += build/chooser.o build/folders.o build/profile.o build/activity.o build/settings.o build/installation.o
 UI += build/theme_art.o build/theme_picker.o build/sorting.o

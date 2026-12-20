@@ -2,7 +2,7 @@
 #include "preference.hpp"
 #include "file_types.hpp"
 #include <QColor>
-#include <QLinearGradient>
+#include <QBrush>
 
 class QWidget;
 
@@ -38,10 +38,11 @@ void apply(Theme id=Theme::Dark,unsigned highlight=defaultHighlight);
 inline bool light(Theme id) {return id==Theme::Light || id==Theme::Atlas || id==Theme::SeaGlass || id==Theme::Skyline;}
 inline bool developer() {return current()==Theme::Developer;}
 inline qreal radius(qreal value) {return developer()?0:current()==Theme::Skyline?qMin(2.,value):value;}
-inline QColor track() {return current()==Theme::Contrast?colors.raised:colors.border;}
+inline QColor track() {return developer()?colors.page:current()==Theme::Contrast?colors.raised:colors.border;}
 void tone(QWidget *widget,const QString &name);
 QColor mix(QColor a,QColor b,double fraction);
-inline QLinearGradient brand(QPointF from,QPointF to) {
+inline QBrush brand(QPointF from,QPointF to) {
+    if (developer()) return colors.accent;
     QLinearGradient g(from,to);
     g.setColorAt(0,colors.accent);
     g.setColorAt(.5,colors.middle);

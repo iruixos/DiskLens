@@ -400,15 +400,20 @@ void checkSettings(Inventory drives,void (*preview)(QWidget &)) {
         QTimer::singleShot(0,dialog,[&]{
             auto view=dialog->findChild<QDialog*>("licencesDialog");
             auto notices=view->findChild<QComboBox*>();
-            assert(notices->count()==11 && notices->currentText().contains("DiskLens and admin helper"));
+            assert(notices->count()==12 && notices->currentText().contains("DiskLens and admin helper"));
             auto body=view->findChild<QPlainTextEdit*>();
             assert(body && body->isReadOnly() && body->toPlainText().contains("MIT License"));
             assert(notices->findData(":/runtime/mimalloc-LICENSE")>=0);
+            notices->setCurrentIndex(notices->findData(":/licenses/Axi.txt"));
+            assert(body->toPlainText().contains("darkharasho/axi-design") &&
+                   body->toPlainText().contains("Lucide") && body->toPlainText().contains("MIT License"));
             notices->setCurrentIndex(1);
             assert(body->toPlainText().contains("LGPLv3"));
             if (QString::fromLatin1(version).contains("beta"))
                 assert(body->toPlainText().contains("/releases/tag/beta-") &&
                        !body->toPlainText().contains("/releases/tag/release-"));
+            if (QString::fromLatin1(version)=="1.1.0rc1" && packageRevision>1)
+                assert(body->toPlainText().contains(QString("/releases/tag/release-1.1.0-rc1-r%1").arg(packageRevision)));
             assert(body->toPlainText().contains(QString("DiskLens-%1-third-party-sources.tar").arg(version)));
             preview(*view);
             for (int i=0;i<notices->count();++i) {

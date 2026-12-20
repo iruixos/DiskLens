@@ -1,6 +1,7 @@
 // Adapted from iruixos Vocum and LinkWatch under assets/LICENSE-iruixos.txt.
 #include "brandcredit.hpp"
 #include "theme.hpp"
+#include "axi.hpp"
 
 #include <QApplication>
 #include <QAccessibleWidget>
@@ -77,26 +78,33 @@ void drawCube(QPainter &p, qreal lid, qreal inside) {
         return face;
     }();
     const auto ink=theme::brand({4,18},{60,41});
+    const bool flat=theme::developer();
     p.setPen(Qt::NoPen);
-    p.setBrush(theme::mix(colors.page,colors.middle,.44));
-    p.setOpacity(.82 * inside);
-    p.drawPolygon(top);
-
-    p.setBrush(ink);
-    p.setOpacity(.22);
+    if (!flat) {
+        p.setBrush(theme::mix(colors.page,colors.middle,.44));
+        p.setOpacity(.82 * inside);
+        p.drawPolygon(top);
+        p.setOpacity(.22);
+    }
+    p.setBrush(flat?QBrush(axi::raised):ink);
     p.drawPolygon(QPolygonF{{4,25}, {32,39}, {32,62}, {4,48}});
+    p.setBrush(ink);
     p.setOpacity(1);
     p.drawPolygon(QPolygonF{{4,25}, {12,29}, {12,52}, {4,48}});
-    p.setOpacity(.55);
+    if (flat) p.setBrush(axi::faint);
+    else p.setOpacity(.55);
     p.drawPolygon(QPolygonF{{12,49.5}, {32,59.5}, {32,62}, {12,52}});
+    p.setBrush(ink);
     p.setOpacity(1);
     p.drawPath(rightFace);
 
     // Preserve the lid's back-right hinge throughout the motion.
     p.setTransform(QTransform(1 - .1 * lid, .35 * lid, .2 * lid, 1 - .7 * lid,
                               2.8 * lid, -9.8 * lid), true);
-    p.setOpacity(.34);
+    if (flat) p.setBrush(axi::rule);
+    else p.setOpacity(.34);
     p.drawPolygon(top);
+    p.setBrush(ink);
     p.setOpacity(1);
     p.drawPolygon(QPolygonF{{4,16}, {32,2}, {40,6}, {12,20}, {12,23.5}, {4,19.5}});
 }
@@ -182,6 +190,11 @@ void BrandCredit::paintEvent(QPaintEvent *) {
     painter.drawText(rect().adjusted(margin + cubeSize + gap, 0, -margin, 0),
                      Qt::AlignLeft | Qt::AlignVCenter, credit);
     if (hasFocus()) {
+        if (theme::developer()) {
+            painter.setPen(QPen(colors.link,axi::hairline));
+            painter.drawRect(rect().adjusted(1,1,-1,-1));
+            return;
+        }
         painter.setPen(QPen(colors.warning, 1, Qt::DotLine));
         painter.setBrush(Qt::NoBrush);
         painter.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 4, 4);

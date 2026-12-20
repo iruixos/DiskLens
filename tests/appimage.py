@@ -64,6 +64,7 @@ def verify(image, *, with_admin=False, build=run.BUILD):
             assert (app / "usr/share/doc/disklens" / name).read_bytes() == (run.BUILD.parent / name).read_bytes()
         licences = app / "usr/share/licenses"
         assert (licences / "disklens/LICENSE").read_bytes() == (run.BUILD.parent / "LICENSE").read_bytes()
+        assert (licences / "disklens/Axi.txt").read_bytes() == (run.BUILD.parent / "assets/licenses/Axi.txt").read_bytes()
         for notice in (run.BUILD.parent / "packaging/appimage/runtime-licenses").iterdir():
             assert (licences / "AppImage-runtime" / notice.name).read_bytes() == notice.read_bytes()
         packages = (app / PACKAGES).read_bytes()

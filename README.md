@@ -21,11 +21,11 @@
 
 DiskLens is a read-only desktop app for Linux. Explore a folder, a mounted drive or your whole system. Scan results stay in memory.
 
-[Download DiskLens 1.1.0 RC1 revision 2](https://github.com/iruixos/DiskLens/releases/tag/release-1.1.0-rc1-r2) · [Quick start](#quick-start) · [Linux compatibility](#linux-compatibility) · [Upgrade](#trying-the-release-candidate) · [Release notes](CHANGELOG.md#110rc1) · [Build from source](#building-from-source)
+[Download DiskLens 1.1.0 RC1 revision 3](https://github.com/iruixos/DiskLens/releases/tag/release-1.1.0-rc1-r3) · [Quick start](#quick-start) · [Linux compatibility](#linux-compatibility) · [Upgrade](#trying-the-release-candidate) · [Release notes](CHANGELOG.md#110rc1) · [Build from source](#building-from-source)
 
 ## Quick start
 
-1. Download **`DiskLens-1.1.0rc1-x86_64-r2.AppImage`** and its `.sha256` file from the same release. [Verify and run the AppImage](#running-the-appimage) as your regular user.
+1. Download **`DiskLens-1.1.0rc1-x86_64-r3.AppImage`** and its `.sha256` file from the same release. [Verify and run the AppImage](#running-the-appimage) as your regular user.
 2. On **Ready to scan**, choose **Scan target → Home** for a first look at your files. Or leave **All drives** selected to scan mounted internal drives. External drives and Btrfs snapshots are opt-in.
 3. Select **Start scan**. Follow a large folder into **Drive tree** or zoom into the **Storage map**. Select **Rescan & compare** to see [what changed](#comparing-two-scans).
 
@@ -44,7 +44,9 @@ DiskLens is a read-only desktop app for Linux. Explore a folder, a mounted drive
 
 ## Trying the release candidate
 
-**DiskLens 1.1.0 RC1 revision 2** (`release-1.1.0-rc1-r2`) updates the first release candidate. The version in the footer stays at `1.1.0rc1`. RC1 and stable AppImages share saved preferences. Each window keeps its scan results and visible drives and mounts in memory.
+**DiskLens 1.1.0 RC1 revision 3** (`release-1.1.0-rc1-r3`) updates the first release candidate. The version in the footer stays at `1.1.0rc1`. RC1 and stable AppImages share saved preferences. Each window keeps its scan results and visible drives and mounts in memory.
+
+Choose **Settings → Themes → The Developer** to try the [Axi design](docs/theme-developer.png). A single highlight picks out the current tab, the selected file type and the active Storage map tile. [Change the highlight](#choosing-a-theme) to try Axi Gold or keep your saved colour.
 
 RC1 keeps the feature set from Beta 11. After a scan, use [Drives](#showing-and-hiding-drives) to hide or show drives and mounts across the report without rescanning. Select **Show all** to restore the complete view.
 
@@ -52,7 +54,7 @@ Try [Skyline](docs/theme-skyline.png) in **Settings → Themes**. Bright red, ye
 
 You can also [sort your scan results](#sorting-scan-results) by clicking a column heading, explore [file age](#file-age) by last modification time and use the [Changes summary](#comparing-two-scans) to see which drives and file types grew.
 
-To receive revision 2 on a writable **1.0.0**, **1.1.0 beta** or **original RC1** AppImage after publication, select the version in the footer, enable **Include pre-releases** and choose **Check for updates**. Finish reviewing the scan before choosing **Restart & install**. DiskLens reopens in standard mode with the version and release notes.
+To receive revision 3 on a writable **1.0.0**, **1.1.0 beta** or **RC1 revision 1 or 2** AppImage after publication, select the version in the footer, enable **Include pre-releases** and choose **Check for updates**. Finish reviewing the scan before choosing **Restart & install**. DiskLens reopens in standard mode with the version and release notes.
 
 When you install the final 1.1.0 release through the updater, DiskLens turns off **Include pre-releases** and keeps your update schedule. You can opt in again for a future beta.
 
@@ -267,11 +269,13 @@ Choose **Save settings** to keep the theme. **Cancel**, Escape and the window cl
 | Aurora | [Northern lights over navy panels](docs/theme-aurora.png) |
 | Graphite | [Lime highlights and precision markings](docs/theme-graphite.png) |
 | Sea Glass | [Pale blue and green facets](docs/theme-sea-glass.png) |
-| The Developer | [Square controls, dark slate panels and a terminal header](docs/theme-developer.png) |
+| The Developer | [Axi Gold on charcoal panels with square controls and a terminal header](docs/theme-developer.png) |
 
-**Custom highlights** are exclusive to **The Developer**. Open **Highlight colour** below the previews and select one of 12 swatches, or type six hexadecimal digits with an optional `#`. Try `#3E81F6` for Electric Blue. The original swatch stays visible while DiskLens lightens dark colours when needed to keep text legible. **Use default** restores Amber Gold (`#FFC440`).
+**The Developer** follows the [Axi design guidelines](https://github.com/darkharasho/axi-design/blob/c1aee40d7e7cc64ab363607dabdc8ab017ff86d8/docs/RULES.md). It uses solid panels, hard shadows and angular icons. The other themes keep their own colours.
 
-![The Developer highlight picker with Amber Gold selected and a custom hex field](docs/developer-highlight.png)
+Open **Highlight colour** below the previews to choose one of 12 Axi swatches or enter six hexadecimal digits with an optional `#`. Try `#3B82F6` for Electric Blue. DiskLens keeps the exact swatch and lightens dark colours where text needs more contrast. Saved colours, including the old Amber Gold (`#FFC440`), carry over. **Use default** selects Axi Gold (`#FFC53D`).
+
+![The Developer highlight picker with Axi Gold selected and a custom hex field](docs/developer-highlight.png)
 
 Choose **Use colour** to return to Themes and **Save settings** to keep the change. Cancelling the colour dialog restores the previous highlight. Cancelling Settings also undoes any colour you just accepted. Switching to another theme keeps your choice for the next time you use The Developer.
 
@@ -312,7 +316,7 @@ DiskLens checks local version information in the background at launch, when you 
 Open **Scan target** from the start screen or beside **Rescan** after a scan finishes or stops. In a narrow results window, look for the folder button. The **Home** tab inside this picker selects your Linux home folder. The house button in the main window opens [scan setup](#returning-home). To open the picker directly on launch, use the following command or add `--choose-target` to the native launcher. **Cancel** returns to the screen you came from without scanning.
 
 ```sh
-./DiskLens-1.1.0rc1-x86_64-r2.AppImage --choose-target
+./DiskLens-1.1.0rc1-x86_64-r3.AppImage --choose-target
 ```
 
 | Tab | What DiskLens scans |
@@ -705,9 +709,9 @@ A Bazzite user reported regular use of DiskLens in standard mode on a computer w
 Put the AppImage and its matching SHA-256 file in the same directory. Verify the download, make the launcher executable if necessary, and run it as your normal desktop user.
 
 ```sh
-sha256sum -c DiskLens-1.1.0rc1-x86_64-r2.AppImage.sha256
-chmod +x DiskLens-1.1.0rc1-x86_64-r2.AppImage
-./DiskLens-1.1.0rc1-x86_64-r2.AppImage
+sha256sum -c DiskLens-1.1.0rc1-x86_64-r3.AppImage.sha256
+chmod +x DiskLens-1.1.0rc1-x86_64-r3.AppImage
+./DiskLens-1.1.0rc1-x86_64-r3.AppImage
 ```
 
 If you manage AppImages with Gear Lever, give it a copy of the AppImage to keep the original download alongside its checksum. Update the **iruixos DiskLens** entry. If you still see a separate **DiskLens** entry from before the rename, check that it points to the older AppImage before removing it in Gear Lever. The bundled helper is optional and requires a separate installation through [Settings](#installing-the-admin-helper).
@@ -740,7 +744,7 @@ With periodic checks enabled, DiskLens waits one minute after a connection failu
 
 ![Footer showing a DiskLens update downloading at 29 percent](docs/update-footer.png)
 
-After verification the installed version returns and pulses until you decide to install. **Reduce motion** uses a steady dot and underline. The restart dialog waits while DiskLens is minimized, another dialog is open, or a scan or authorization request is in progress. **Later** keeps the verified download. Select the version to return. Turning off **Include pre-releases** cancels the current preview offer and discards that pending preview. A normal quit leaves the installed version unchanged.
+After verification the installed version returns and pulses until you decide to install. **Reduce motion** uses a steady dot and underline. **The Developer** always uses a steady diamond and underline. The restart dialog waits while DiskLens is minimized, another dialog is open, or a scan or authorization request is in progress. **Later** keeps the verified download. Select the version to return. Turning off **Include pre-releases** cancels the current preview offer and discards that pending preview. A normal quit leaves the installed version unchanged.
 
 The footer, [progress display](docs/update-progress.png) and restart example below use temporary test builds. If you have a version earlier than 0.10.0alpha3, [install the AppImage manually](#running-the-appimage) first.
 
@@ -775,13 +779,13 @@ See [publishing, signature verification and recovery](UPDATES.md) for the releas
 Run this from a terminal in your desktop session. The dashboard should appear once, close on its own and print a line ending in `dashboard rendered`. The check skips preferences, starts no scan and requests no administrator access.
 
 ```sh
-./DiskLens-1.1.0rc1-x86_64-r2.AppImage --check-compatibility
+./DiskLens-1.1.0rc1-x86_64-r3.AppImage --check-compatibility
 ```
 
 If the launcher reports a FUSE error, try the same image with temporary extraction. To open DiskLens normally this way, omit the final `--check-compatibility` flag.
 
 ```sh
-./DiskLens-1.1.0rc1-x86_64-r2.AppImage --appimage-extract-and-run --check-compatibility
+./DiskLens-1.1.0rc1-x86_64-r3.AppImage --appimage-extract-and-run --check-compatibility
 ```
 
 The helper field reports the selected package manager and setup path. This check does not install a package, request authorization or test a protected scan. The platform field reports `wayland` or `xcb` (X11 or XWayland). On a machine without a display, `QT_QPA_PLATFORM=offscreen` checks rendering in memory only. If the check fails, include its terminal output and your distribution and desktop versions in a bug report. You can omit personal information and paths. `--version` alone skips the display and protection checks.
@@ -880,7 +884,7 @@ CXXFLAGS='-O2 -g0 -march=x86-64 -mtune=generic' make -j3 PORTABLE=1 appimage
 For other trusted library sets, provide directories containing matching copies of `ld-linux-x86-64.so.2`, `libc.so.6` and `libm.so.6`. Include that system’s graphics and Fontconfig libraries to test them too.
 
 ```sh
-image=dist/1.1.0rc1/DiskLens-1.1.0rc1-x86_64-r2.AppImage
+image=dist/1.1.0rc1/DiskLens-1.1.0rc1-x86_64-r3.AppImage
 python3 -B tests/compatibility.py "$image" /path/to/runtime/lib/x86_64-linux-gnu
 ```
 

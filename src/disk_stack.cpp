@@ -1,5 +1,6 @@
 #include "disk_stack.hpp"
 #include "theme.hpp"
+#include "axi.hpp"
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
@@ -38,6 +39,12 @@ void rim(QPainter &p,double tilt,double speedAngle,QColor hue,double energy) {
     wall.lineTo(radius,depth);
     wall.arcTo(lip.translated(0,depth),0,-180);
     wall.closeSubpath();
+    if (theme::developer()) {
+        p.setBrush(energy>.5?hue:axi::rule);
+        p.setPen(QPen(axi::outline,axi::panelBorder));
+        p.drawPath(wall);
+        return;
+    }
     QLinearGradient metal(-radius,0,radius,0);
     const auto steel=theme::mix(colors.raised,hue,.3+.3*energy);
     metal.setColorAt(0,steel);
@@ -61,6 +68,23 @@ void rim(QPainter &p,double tilt,double speedAngle,QColor hue,double energy) {
 // The top surface is a horizontal plane viewed at the same elevation as
 // the rim. The spindle and sector marks spin beneath an independent sweep.
 void surface(QPainter &p,double spin,double head,QColor hue,double energy) {
+    if (theme::developer()) {
+        p.setPen(QPen(axi::outline,axi::panelBorder));
+        p.setBrush(axi::raised);
+        p.drawEllipse(circle(radius));
+        p.setBrush(Qt::NoBrush);
+        for (int i=0;i<3;++i) {
+            p.setPen(QPen(i==1?hue:axi::faint,6,Qt::SolidLine,Qt::FlatCap));
+            for (int j=0;j<4;++j)
+                p.drawArc(circle(37+i*18),qRound((spin+i*25+j*90)*16),58*16);
+        }
+        axi::diamond(p,{},18,hue);
+        if (energy>.5) {
+            p.setPen(QPen(axi::text,5,Qt::SolidLine,Qt::FlatCap));
+            p.drawLine(polar(21,head),polar(radius-3,head));
+        }
+        return;
+    }
     const bool contrast=theme::current()==Theme::Contrast;
     const auto bright=theme::mix(hue,colors.ink,.80);
     const auto alloy=theme::mix(colors.panel,hue,.32+.25*energy);
@@ -147,7 +171,7 @@ void paintDiskStack(QPainter &p,double seconds,bool admin) {
         p.scale(1,tilt);
         surface(p,spin,head,hue,energy);
         p.restore();
-        if (energy>0) {
+        if (energy>0 && !theme::developer()) {
             auto point=polar(radius-3,head);
             highlight(p,{point.x(),point.y()*tilt},hue,energy);
         }

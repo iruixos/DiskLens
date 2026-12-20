@@ -2,6 +2,7 @@
 #include "dashboard.hpp"
 #include "type_view.hpp"
 #include "theme.hpp"
+#include "axi.hpp"
 #include <QHeaderView>
 #include <QLabel>
 #include <QPainter>
@@ -38,7 +39,7 @@ public:
         const auto text=bounds.adjusted(0,0,0,-9);
         const auto size=index.data(Qt::UserRole+1).toString();
         const double fraction=index.data(Qt::UserRole+2).toDouble();
-        const auto colour=fraction>0?colors.folder:fraction<0?colors.good:colors.secondary;
+        const auto colour=fraction>0?colors.folder:fraction<0 && !theme::developer()?colors.good:colors.secondary;
         const int length=opt.fontMetrics.horizontalAdvance(size);
         p->save();
         p->setClipRect(bounds);
@@ -56,7 +57,7 @@ public:
             p->setBrush(theme::track());
             p->drawRoundedRect(line,radius,radius);
             line.setWidth(bounds.width()*std::abs(fraction));
-            p->setBrush(colour);
+            p->setBrush(theme::developer()?(fraction>0?colors.accent:axi::comparison()):colour);
             p->drawRoundedRect(line,radius,radius);
         }
         p->restore();

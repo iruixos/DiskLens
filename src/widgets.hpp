@@ -20,6 +20,7 @@ class QItemSelection;
 namespace lens {
 enum class Symbol { Folder, File, Disk, Warning, Shield, Admin, Scan, Stop, Search, Filter, Chevron, Info, Layers, Settings, Gauge, Home, Back, Power, Display, Map, Types, Changes, Themes };
 QIcon icon(Symbol mark,Tint color);
+QIcon navigationIcon(Symbol mark,Tint color);
 void paintSymbol(QPainter &p,Symbol mark,QColor color,int x,int y,int size);
 QLabel *picture(QIcon image,int size);
 Tint driveTint(const Volume &mount);

@@ -1,6 +1,7 @@
 // Use the real Settings modal, synthetic storage and a simulated service. No
 // desktop authentication, scans of host storage or changes to the user's files.
 #include "admin.hpp"
+#include "axi.hpp"
 #include "header.hpp"
 #include "pyramid.hpp"
 #include "disk_stack.hpp"
@@ -56,8 +57,11 @@ void checkContrast(Theme id) {
     const auto &c=theme::palette(id);
     double minimum=id==Theme::Contrast?7.:4.5;
     for (auto bg:{c.page,c.panel,c.raised,c.selection})
-        for (auto fg:{c.ink,c.secondary,c.muted,c.link,c.drive,c.folder,c.snapshot,c.good,c.warning,c.error,c.gold})
+        for (auto fg:{c.ink,c.secondary,c.muted,c.link,c.drive,c.folder,c.snapshot,c.good,c.warning,c.gold})
             assert(contrast(bg,fg)>=minimum);
+    // The exact Axi danger ink is used by the footer status on ground.
+    for (auto bg:{c.page,c.panel,c.raised,c.selection})
+        if (id!=Theme::Developer || bg!=axi::raised) assert(contrast(bg,c.error)>=minimum);
     for (auto bg:{c.page,c.panel,c.raised}) assert(contrast(bg,c.control)>=3);
     for (auto swatch:c.categories) {
         assert(contrast(swatch,c.panel)>=minimum);
@@ -65,6 +69,11 @@ void checkContrast(Theme id) {
     }
     // The strongest end of each map gradient is the hardest to read.
     for (auto fill:c.mapTiles) {
+        if (id==Theme::Developer) {
+            assert(contrast(fill,axi::tileText(fill))>=minimum);
+            assert(contrast(c.accent,axi::outline)>=minimum);
+            continue;
+        }
         if (id==Theme::Skyline) {
             // Names, icons, sizes and percentages share one ink. Include
             // the brightest child band and both parts of the focus outline.
@@ -79,6 +88,11 @@ void checkContrast(Theme id) {
             assert(contrast(fill,role)>=3);
             assert(contrast(fill,theme::mix(role,c.ink,.44))>=minimum);
         }
+    }
+    if (id==Theme::Developer) {
+        assert(c.accent==c.middle && c.accent==c.end);
+        assert(contrast(c.accent,c.raised)>=3);
+        return;
     }
     for (int stop=0;stop<=20;++stop) {
         const auto t=stop/20.;
@@ -124,6 +138,41 @@ void checkVersionButton() {
         assert(button.sizeHint()==base && button.text()==installed && !button.toolTip().contains("%"));
     }
     assert(clicks==3);
+    button.setStatus(true);
+    theme::apply(Theme::Developer);
+    assert(button.toolTip().contains("Update ready") && pulse->state()==QAbstractAnimation::Stopped);
+    assert(!button.grab().isNull());
+    theme::apply();
+}
+
+void checkAxiControls() {
+    // A strong action rests on a 3px block. Hover adds 3px of depth
+    // without changing the hit target. Pressing it removes the block.
+    QImage image(100,40,QImage::Format_RGB32);
+    auto paint=[&](bool blocked,bool hover,bool down) {
+        image.fill(axi::ground);
+        QPainter p(&image);
+        return axi::control(p,image.rect(),colors.accent,blocked,hover,down,false);
+    };
+    const auto rest=paint(true,false,false);
+    assert(rest==QRect(2,2,94,34));
+    assert(image.pixelColor(97,4)==axi::ground && image.pixelColor(97,10)==axi::outline);
+    assert(paint(false,false,false)==rest && image.pixelColor(97,10)==axi::ground);
+    assert(paint(true,true,false)==rest.translated(-2,-2) && image.pixelColor(99,10)==axi::outline);
+    assert(paint(true,true,true)==rest.translated(1,1) && image.pixelColor(97,10)==axi::ground);
+    assert(theme::brand({0,0},{100,0}).style()==Qt::SolidPattern);
+    QPushButton scan;
+    scan.setObjectName("scan");
+    scan.resize(image.size());
+    scan.setAttribute(Qt::WA_UnderMouse);
+    axi::setReducedMotion(true);
+    assert(!axi::lift(scan));
+    for (bool down:{false,true}) {
+        scan.setDown(down);
+        const auto capture=scan.grab().toImage();
+        assert(capture.pixelColor(QPoint(10,10)*capture.devicePixelRatio())==colors.accent);
+    }
+    axi::setReducedMotion(false);
 }
 
 void checkVersionGroups() {
@@ -255,6 +304,11 @@ void checkMapTiles(int files) {
             auto fill=sample(x,y);
             if (x) assert(distinct(fill,sample(x-1,y)));
             if (y) assert(distinct(fill,sample(x,y-1)));
+            if (theme::developer()) {
+                assert(fill==colors.accent ||
+                       std::find(colors.mapTiles.begin(),colors.mapTiles.end(),fill)!=colors.mapTiles.end());
+                assert(contrast(fill,fill==colors.accent?axi::outline:axi::tileText(fill))>=4.5);
+            }
             if (theme::current()==Theme::Skyline) {
                 // The middle stays saturated, including on grouped tiles.
                 assert(std::find(colors.mapTiles.begin(),colors.mapTiles.end(),fill)!=colors.mapTiles.end());
@@ -275,7 +329,9 @@ void checkMapTiles(int files) {
         QMouseEvent move(QEvent::MouseMove,point,canvas->mapToGlobal(point),
                          Qt::NoButton,Qt::NoButton,Qt::NoModifier);
         QApplication::sendEvent(canvas,&move);
-        assert(canvas->grab().toImage()!=image);
+        const auto hovered=canvas->grab().toImage();
+        assert(hovered!=image);
+        if (theme::developer()) assert(hovered.pixelColor(point*hovered.devicePixelRatio())==colors.accent);
         QEvent leave(QEvent::Leave);
         QApplication::sendEvent(canvas,&leave);
         assert(canvas->grab().toImage()==image);
@@ -363,6 +419,20 @@ void checkTheme(Window &w,QButtonGroup *group,Theme id) {
     assert(w.findChild<QLabel*>("safe")->palette().color(QPalette::WindowText)==c.good);
     assert(w.findChild<QLabel*>("subtle")->palette().color(QPalette::WindowText)==c.muted);
     assert(!qApp->styleSheet().contains('@'));
+    if (theme::developer()) {
+        assert(!qApp->styleSheet().contains("gradient"));
+        assert(c.page==QColor("#15181d") && c.panel==QColor("#222731") && c.raised==QColor("#2b313d"));
+        assert(c.line==QColor("#3a4250") && c.ink==QColor("#f4f6f9") && c.control==QColor("#7c8695"));
+        assert(c.good==QColor("#2fd38a") && c.warning==QColor("#ff7a2f") && c.error==QColor("#ff5252"));
+        assert(c.snapshot==QColor("#4ec3ff"));
+        auto panel=w.findChild<QLabel*>("readyTitle")->parentWidget()->grab().toImage();
+        auto pixel=[&](int x,int y){return panel.pixelColor(QPoint(x,y)*panel.devicePixelRatio());};
+        assert(pixel(1,10)==axi::outline && pixel(6,10)==c.panel);
+        const auto right=qRound(panel.width()/panel.devicePixelRatio());
+        // A widget grab can leave the transparent gutter uncomposited.
+        auto corner=pixel(right-3,2);
+        assert((!corner.alpha() || corner==c.page) && pixel(right-3,10)==axi::outline);
+    }
     auto info=QAccessible::queryAccessibleInterface(button);
     assert(info && info->role()==QAccessible::RadioButton && info->state().checked);
     assert(info->text(QAccessible::Name)==c.name && info->text(QAccessible::Description).contains("arrow"));
@@ -406,7 +476,7 @@ void checkHighlights(Window &w,QPushButton *custom) {
     const auto gold=header->grab().toImage();
     const auto fills=colors.mapTiles;
     const auto dark=theme::palette(Theme::Dark).accent;
-    assert(colors.accent==QColor("#ffc440"));
+    assert(colors.accent==QColor("#ffc53d"));
     QTimer::singleShot(0,custom,[&] {
         auto d=w.findChild<QDialog*>("highlightDialog");
         assert(d && QApplication::activeModalWidget()==d);
@@ -414,13 +484,16 @@ void checkHighlights(Window &w,QPushButton *custom) {
         auto group=d->findChild<QButtonGroup*>("highlightPresets");
         auto input=d->findChild<QLineEdit*>("highlightHex");
         auto accept=d->findChild<QPushButton*>("highlightApply");
-        assert(group->checkedId()==10 && group->buttons().size()==12);
-        assert(input->text()=="#FFC440" && accept->isEnabled());
-        QTest::keyClick(group->checkedButton(),Qt::Key_Up);
-        assert(group->checkedId()==6 && input->text()=="#8A5CF6");
+        assert(group->checkedId()==0 && group->buttons().size()==12);
+        assert(input->text()=="#FFC53D" && accept->isEnabled());
+        QTest::keyClick(group->checkedButton(),Qt::Key_Down);
+        assert(group->checkedId()==4 && input->text()=="#34D399");
+        constexpr unsigned presets[]={0xffc53d,0x3b82f6,0x5eadd5,0xf59e0b,0x34d399,0xf43f5e,
+                                      0x8b5cf6,0xef4444,0x94a3b8,0x14b8a6,0xd4a017,0x22d3ee};
         for (int i=0;i<12;++i) {
             auto radio=group->button(i);
             radio->click();
+            assert(colors.accent==QColor::fromRgb(presets[i]));
             assert(group->checkedId()==i && input->text()==radio->toolTip());
             assert(colors.mapTiles==fills && theme::palette(Theme::Dark).accent==dark);
             checkContrast(Theme::Developer);
@@ -429,19 +502,22 @@ void checkHighlights(Window &w,QPushButton *custom) {
             input->setText(invalid);
             assert(!accept->isEnabled() && !group->checkedButton());
         }
-        for (auto valid:{"000000","#ffffff","#002200"," dE0CBa ","#6143b7"}) {
+        for (auto valid:{"#ffc440","#3e81f6","000000","#ffffff","#002200"," dE0CBa ","#6143b7","#7c8695"}) {
             input->setText(valid);
             assert(accept->isEnabled() && !group->checkedButton());
+            assert(axi::comparison()!=colors.accent);
             checkContrast(Theme::Developer);
         }
+        assert(colors.accent==axi::faint && contrast(axi::comparison(),colors.accent)>=3);
         d->findChild<QPushButton*>("resetHighlight")->click();
-        assert(group->checkedId()==10 && colors.accent==QColor("#ffc440"));
-        group->button(0)->click();
+        assert(group->checkedId()==0 && colors.accent==QColor("#ffc53d"));
+        group->button(1)->click();
         assert(colors.accent.blue()>colors.accent.red() && header->grab().toImage()!=gold);
+        checkAxiControls();
         QTest::keyClick(d,Qt::Key_Escape);
     });
     custom->click();
-    assert(colors.accent==QColor("#ffc440") && header->grab().toImage()==gold);
+    assert(colors.accent==QColor("#ffc53d") && header->grab().toImage()==gold);
     QTimer::singleShot(0,custom,[&] {
         auto d=w.findChild<QDialog*>("highlightDialog");
         d->findChild<QLineEdit*>("highlightHex")->setText("24b38f");

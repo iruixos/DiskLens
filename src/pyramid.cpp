@@ -1,5 +1,6 @@
 #include "pyramid.hpp"
 #include "theme.hpp"
+#include "axi.hpp"
 #include <QPainter>
 #include <QQuaternion>
 #include <QVector3D>
@@ -77,6 +78,29 @@ void paintPyramid(QPainter &p,double seconds,bool admin) {
         if (QVector3D::dotProduct(n,corner)<0) n=-n;
         normal[i]=n;
         facing[i]=QVector3D::dotProduct(n,(eye-corner).normalized());
+    }
+
+    if (theme::developer()) {
+        // Keep the real projection and occlusion. The signal moves between
+        // vertices as solid diamonds on the front edges.
+        p.setPen(QPen(axi::outline,axi::panelBorder,Qt::SolidLine,Qt::FlatCap,Qt::MiterJoin));
+        for (int i=0;i<=base;++i) {
+            if (facing[i]<=0) continue;
+            QPolygonF face;
+            if (i==base) for (int j=0;j<4;++j) face<<project(v[j]);
+            else face<<project(v[i])<<project(v[(i+1)%4])<<project(v[tip]);
+            p.setBrush(i==base?axi::ground:i%2?axi::rule:axi::raised);
+            p.drawPolygon(face);
+        }
+        for (const auto &edge:edges) {
+            if (std::max(facing[edge.left],facing[edge.right])<=0) continue;
+            const auto a=v[edge.from],b=v[edge.to];
+            const double progress=cycle(beat-edge.beat);
+            p.setPen(QPen(start,axi::controlBorder));
+            p.drawLine(project(a),project(b));
+            if (progress<1) axi::diamond(p,project(a+float(progress)*(b-a)),7,axi::text);
+        }
+        return;
     }
 
     // A convex solid needs just two passes. Draw the hidden wiring first,

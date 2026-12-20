@@ -1,4 +1,5 @@
 #include "theme_art.hpp"
+#include "axi.hpp"
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
@@ -278,49 +279,80 @@ void glass(QPainter &p, qreal left, const Palette &c) {
     p.restore();
 }
 
-// A terminal prompt and an allocation grid. The selected accent marks
-// runs of occupied blocks while the surrounding surfaces stay neutral.
+// A terminal and a sparse allocation grid. Use the same drawing at thumbnail
+// scale. Leave a clear column next to the wordmark even with the admin badge.
 void developer(QPainter &p, qreal left, const Palette &c) {
     p.save();
-    const QColor outline("#111317");
     p.setPen(Qt::NoPen);
-    for (int row = -4; row <= 4; ++row) {
-        for (int col = int(left / 20) - 1; col < 13; ++col) {
-            if (col >= -4 && col <= 4) continue;
-            const int k = std::abs((row + 29) * 97 + col * 7 + row * col * 13);
-            if (k % 17 < 3) continue;
-            const auto block = QRectF(col * 20 - 8, row * 20 - 8, 16, 16);
-            p.fillRect(block.translated(2, 2), alpha(outline, 152));
-            const auto ink = k % 15 < 3 ? c.accent : c.control;
-            p.fillRect(block, theme::mix(c.panel, ink, .08 + .045 * (k % 7)));
+    for (int row=-4;row<=4;++row) {
+        for (int col=int(std::ceil((left+28)/21));col<12;++col) {
+            const int code=std::abs(79*col+163*row+row*col*13);
+            if (std::abs(col)+std::abs(row)<5 || code%7<2) continue;
+            const QPointF center(col*21,row*21);
+            if (code%19==0) {
+                axi::diamond(p,center,8,c.accent);
+            } else {
+                const auto side=code%5==0?13.:code%3==0?9.:5.;
+                auto fill=side==13?c.line:side==9?c.raised:c.panel;
+                p.fillRect(QRectF(center.x()-side/2,center.y()-side/2,side,side),fill);
+            }
         }
     }
-    // Short coloured lines suggest source code without displaying a path.
-    p.fillRect(QRectF(-566, -51, 353, 112), outline);
-    p.fillRect(QRectF(-572, -57, 353, 112), c.panel);
-    p.setPen(QPen(outline, 4));
-    p.setBrush(Qt::NoBrush);
-    p.drawRect(QRectF(-572, -57, 353, 112));
-    p.fillRect(QRectF(-519, -39, 2, 76), c.border);
-    for (int i = 0; i < 5; i++) {
-        const int y = -37 + i * 17;
-        p.fillRect(QRectF(-548, y, 10, 6), c.control);
-        int x = -497 + (i == 0 || i == 4 ? 0 : i == 2 ? 44 : 22);
-        for (int j = 0; j < (i == 4 ? 1 : 3); ++j) {
-            int w = 18 + (i * 13 + j * 38) % 75;
-            p.fillRect(QRectF(x, y, w, 6), j == i % 3 ? c.accent : j == 1 ? c.link : c.control);
-            x += w + 9;
+
+    // Short lines of code without a path or identifying text. On narrow
+    // previews keep the prompt, then the sigil alone if space is tighter.
+    const int width=std::min(390,int(-left)-180);
+    if (width>92) {
+        const int x=-152-width;
+        axi::panel(p,{x,-58,width,116});
+        p.fillRect(x+4,-54,width-14,20,axi::outline);
+        for (int i=0;i<3;++i) p.fillRect(x+14+i*14,-49,8,8,i?axi::faint:c.accent);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(c.accent,6,Qt::SolidLine,Qt::FlatCap,Qt::MiterJoin));
+        p.drawPolyline(QPolygonF{{x+21.,-8},{x+37.,8},{x+21.,24}});
+        p.drawLine(x+44,24,x+66,24);
+        if (width>175) {
+            p.fillRect(x+82,-21,2,58,c.line);
+            const int span=width-126;
+            for (int i=0;i<4;++i) {
+                int start=x+102+(i==1 || i==2?span/9:0);
+                for (int j=0;j<(i==3?1:3);++j) {
+                    const int w=span*(12+(i*13+j*17)%21)/100;
+                    if (start+w>-171) break;
+                    p.fillRect(start,-19+16*i,w,6,j==i%3?c.accent:j==1?axi::dim:axi::faint);
+                    start+=w+8;
+                }
+            }
         }
     }
-    p.setPen(QPen(c.accent, 6, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-    p.drawPolyline(QPolygonF{{-180, -18}, {-160, 2}, {-180, 22}});
-    p.drawLine(-149, 22, -120, 22);
-    p.fillRect(QRectF(-66, -66, 142, 142), outline);
-    p.fillRect(QRectF(-71, -71, 142, 142), c.panel);
-    p.setPen(QPen(c.accent, 3));
-    p.drawRect(QRectF(-71, -71, 142, 142));
+    p.setPen(QPen(axi::outline,axi::panelBorder,Qt::SolidLine,Qt::FlatCap,Qt::MiterJoin));
+    const QPolygonF shape{{0,-72},{72,0},{0,72},{-72,0}};
+    p.setBrush(axi::outline);
+    p.drawPolygon(shape.translated(axi::panelOffset,axi::panelOffset));
+    p.setBrush(c.accent);
+    p.drawPolygon(shape);
+    paintDeveloperMark(p,{-32,-32,64,64},axi::outline,c.accent);
     p.restore();
 }
+}
+
+// Three drive bays and a diamond lens. The small window icon uses the same
+// silhouette as the header, with the foreground and background reversed.
+void paintDeveloperMark(QPainter &p,QRectF box,QColor ink,QColor background) {
+    p.save();
+    p.translate(box.topLeft());
+    p.scale(box.width()/24,box.height()/24);
+    p.setPen(QPen(ink,3,Qt::SolidLine,Qt::FlatCap,Qt::MiterJoin));
+    p.setBrush(background);
+    p.drawRect(QRectF(2.5,2.5,15,16));
+    for (qreal y:{7.5,13.5}) p.drawLine(QPointF(2.5,y),QPointF(17.5,y));
+    const QPolygonF lens{{15,9},{21,15},{15,21},{9,15}};
+    p.setPen(QPen(background,6,Qt::SolidLine,Qt::FlatCap,Qt::MiterJoin));
+    p.drawPolygon(lens);
+    p.setPen(QPen(ink,3,Qt::SolidLine,Qt::FlatCap,Qt::MiterJoin));
+    p.drawPolygon(lens);
+    p.drawLine(QPointF(18,18),QPointF(22.5,22.5));
+    p.restore();
 }
 
 void paintThemeArt(QPainter &p, qreal left, Theme id, const Palette &c) {

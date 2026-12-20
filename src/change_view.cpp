@@ -1,6 +1,7 @@
 #include "change_view.hpp"
 #include "change_summary.hpp"
 #include "theme.hpp"
+#include "axi.hpp"
 #include <QComboBox>
 #include <QDateTime>
 #include <QHeaderView>
@@ -25,7 +26,7 @@ QString delta(Comparison::Values v,SizeFormat format) {
 }
 
 QColor colour(Comparison::Values v) {
-    return v.now==v.before?colors.secondary:v.now>v.before?colors.folder:colors.good;
+    return v.now==v.before?colors.secondary:v.now>v.before?colors.folder:theme::developer()?colors.secondary:colors.good;
 }
 
 const char *status(Comparison::Row row,Comparison::Values v) {
@@ -72,10 +73,10 @@ public:
         p->setRenderHint(QPainter::Antialiasing);
         p->setPen(Qt::NoPen);
         p->setBrush(theme::track());
-        p->drawRoundedRect(QRect(area.x(),centre.y()-3,area.width(),6),3,3);
+        p->drawRoundedRect(QRect(area.x(),centre.y()-3,area.width(),6),theme::developer()?0:3,theme::developer()?0:3);
         if (ratio!=0) {
-            p->setBrush(ratio>0?colors.end:colors.good);
-            p->drawRoundedRect(QRect(centre.x()-(ratio<0?length:0),centre.y()-3,length,6),2,2);
+            p->setBrush(ratio>0?colors.end:theme::developer()?axi::comparison():colors.good);
+            p->drawRoundedRect(QRect(centre.x()-(ratio<0?length:0),centre.y()-3,length,6),theme::radius(2),theme::radius(2));
         }
         p->setPen(colors.secondary);
         p->drawLine(centre.x(),centre.y()-6,centre.x(),centre.y()+6);

@@ -32,7 +32,8 @@ DOCUMENTATION = ["README.md", "CHANGELOG.md", "UPDATES.md", "LICENSE", "THIRD_PA
     "theme-contrast", "theme-ultraviolet", "theme-terminal",
     "theme-light", "theme-solar", "theme-glacier", "theme-atlas", "theme-aurora", "theme-graphite",
     "theme-sea-glass", "theme-developer", "theme-skyline", "skyline-home", "developer-highlight")), "docs/circular-preview.gif"]
-COMMON = ["assets/LICENSE-iruixos.txt", "assets/disklens.desktop", "assets/disklens.svg", *DOCUMENTATION]
+COMMON = ["assets/LICENSE-iruixos.txt", "assets/licenses/Axi.txt", "assets/disklens.desktop",
+          "assets/disklens.svg", *DOCUMENTATION]
 
 # Only the packaging tools and direct helper dependencies belong in the
 # Arch build environment. makepkg records every visible package in .BUILDINFO.

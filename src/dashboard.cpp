@@ -1,6 +1,7 @@
 #include "dashboard.hpp"
 #include "column_table.hpp"
 #include "theme.hpp"
+#include "axi.hpp"
 #include <QBoxLayout>
 #include <QHeaderView>
 #include <QPainter>
@@ -131,11 +132,19 @@ public:
     }
     void paintEvent(QPaintEvent *) override {
         const auto &accent=external?colors.snapshot:colors.drive;
+        const bool developer=theme::developer();
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        p.setBrush(underMouse()?colors.raised:colors.panel);
-        p.setPen(hasFocus()?colors.gold:isChecked()?accent:colors.border);
-        p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),theme::radius(11),theme::radius(11));
+        if (developer) {
+            const auto face=axi::control(p,rect(),underMouse()?colors.raised:colors.panel,
+                                         true,axi::lift(*this),isDown(),hasFocus());
+            if (isChecked()) p.fillRect(face.adjusted(3,3,-3,-face.height()+6),colors.accent);
+            p.translate(face.x()-2,face.y()-3);
+        } else {
+            p.setBrush(underMouse()?colors.raised:colors.panel);
+            p.setPen(hasFocus()?colors.gold:isChecked()?accent:colors.border);
+            p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),theme::radius(11),theme::radius(11));
+        }
         paintSymbol(p,Symbol::Disk,accent,13,18,22);
         const int end=width()-41;
         auto text=[&](const QString &s,int left,int right,int top,QColor ink,int size,
@@ -160,7 +169,7 @@ public:
             text(title,45,top-12,3,colors.ink,14,true);
             text(subtitle,45,bottom-12,22,accent,12);
             x=45;
-            y=44;
+            y=developer?42:44;
         } else {
             text(title,45,x-16,8,colors.ink,14,true);
             text(subtitle,45,x-16,29,accent,12);
@@ -178,7 +187,8 @@ public:
             p.setBrush(theme::track());
             p.drawRoundedRect(QRectF(x,y,end-x,6),theme::radius(3),theme::radius(3));
             if (ratio>0) {
-                if (theme::current()==Theme::Skyline && !external) p.setBrush(QColor("#004dc9"));
+                if (developer) p.setBrush(colors.accent);
+                else if (theme::current()==Theme::Skyline && !external) p.setBrush(QColor("#004dc9"));
                 else if (!external) p.setBrush(theme::brand({double(x),0},{double(end),0}));
                 else p.setBrush(accent);
                 p.drawRoundedRect(QRectF(x,y,(end-x)*ratio,6),theme::radius(3),theme::radius(3));

@@ -6,10 +6,12 @@
   <file>skyline-rooftops.png</file>
   <file>chevron.svg</file>
   <file>chevron-light.svg</file>
+  <file>chevron-axi.svg</file>
   <file>checked.svg</file>
   <file>partial.svg</file>
   <file>LICENSE-iruixos.txt</file>
   <file>licenses/Libraries.txt</file>
+  <file>licenses/Axi.txt</file>
   <file>licenses/LGPL-3</file>
   <file>licenses/GPL-3</file>
   <file alias="runtime/runtime-LICENSE">../packaging/appimage/runtime-licenses/runtime-LICENSE</file>

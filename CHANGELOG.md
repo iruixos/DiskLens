@@ -4,6 +4,8 @@
 
 **DiskLens 1.1.0 RC1** is the first release candidate. It keeps the features and settings from Beta 11.
 
+**Revision 3** updates **The Developer** in **Settings → Themes** to follow Axi. Flat charcoal panels, hard shadows and angular icons frame the results. The active map tile and chart selection use your highlight colour. Choose from 12 Axi presets or enter a hex value. Saved colours carry over. Choose **Highlight colour → Use default → Use colour → Save settings** to switch to Axi Gold.
+
 **Revision 2** gives Skyline a brighter Storage map with dark labels on vivid tiles and white labels on deep blue. File types, File age and the summary icons use the same palette. In every theme, the Changes filters now make room for their counts the first time you open the tab.
 
 - After an all-drives scan, open **Drives** to hide a drive or mount. Choose **Show all** to restore the full report without scanning again.
