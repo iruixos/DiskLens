@@ -34,7 +34,22 @@ constexpr Category categories[]={
     {"Unclassified",     "Unknown, missing or ambiguous extensions, including .dat and .bin"}
 };
 static_assert(std::size(categories)==typeCount);
-QColor colour(FileType type) {return colors.categories[unsigned(type)];}
+// The Skyline chart can use much brighter colours than the text inside it.
+QColor chartFill(unsigned row) {
+    if (theme::current()!=Theme::Skyline) return colors.categories[row];
+    using namespace theme::skyline;
+    static const QColor fills[]={
+        "#0054e7","#940306",cyan,yellow,"#ff7100",blue,navy,green,red,"#008176","#c2e100","#3b4758"
+    };
+    static_assert(std::size(fills)==typeCount);
+    return fills[row];
+}
+QColor colour(FileType type) {return chartFill(unsigned(type));}
+
+QPen chartEdge(QColor fill) {
+    if (theme::current()!=Theme::Skyline) return Qt::NoPen;
+    return QPen(theme::mix(fill,colors.ink,.55),1);
+}
 
 constexpr const char *ageNames[]={"Last 7 days","8–30 days","31–180 days","181–365 days",
                                   "Over 365 days","Future dates","Unknown date"};
@@ -43,7 +58,7 @@ QString ageName(AgeBand band) {return QString::fromUtf8(ageNames[unsigned(band)]
 QColor ageColour(unsigned row) {
     if (row==unsigned(AgeBand::Future)) return colors.warning;
     if (row==unsigned(AgeBand::Unknown)) return colors.muted;
-    return colors.categories[row];
+    return chartFill(row);
 }
 QString measured(const AgeTotal &t,SizeFormat format) {
     if (t.bytes==unknownSize || (t.files && t.missing==t.files)) return "—";
@@ -67,7 +82,7 @@ QIcon swatch(QColor ink) {
     dot.fill(Qt::transparent);
     QPainter p(&dot);
     p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(Qt::NoPen);
+    p.setPen(chartEdge(ink));
     p.setBrush(ink);
     p.drawRoundedRect(QRectF(1,1,22,22),theme::radius(6),theme::radius(6));
     p.end();
@@ -101,7 +116,9 @@ public:
         p->setBrush(theme::track());
         p->drawRoundedRect(bar,radius,radius);
         bar.setWidth(width*index.data(Qt::UserRole).toDouble());
-        p->setBrush(index.data(Qt::UserRole+1).value<QColor>());
+        const auto fill=index.data(Qt::UserRole+1).value<QColor>();
+        p->setBrush(fill);
+        if (bar.width()>=1) p->setPen(chartEdge(fill));
         p->drawRoundedRect(bar,radius,radius);
         p->restore();
     }
@@ -223,6 +240,7 @@ class TypeView::Ring final : public QWidget {
             segment.arcTo(circle(inner),start-sweep+gap/2,sweep-gap);
             segment.closeSubpath();
             p.fillPath(segment,colour(type));
+            if (theme::current()==Theme::Skyline) p.strokePath(segment,chartEdge(colour(type)));
             start-=sweep;
         }
         auto text=[&](QString value,double y,int size,QColor ink,QFont::Weight weight) {
@@ -239,7 +257,7 @@ class TypeView::Ring final : public QWidget {
         }
         const auto &t=view.stats().fileTypes.scopes[chosen.history][unsigned(focus)];
         const double gap=std::clamp(r*.21,21.,32.);
-        text(typeName(focus),-gap,15,colour(focus),QFont::DemiBold);
+        text(typeName(focus),-gap,15,colors.categories[unsigned(focus)],QFont::DemiBold);
         text(amount(t.bytes,view.format),0,std::clamp(int(r*.19),18,30),colors.ink,QFont::DemiBold);
         text(share(t.bytes,view.sum.bytes),gap,15,colors.secondary,QFont::Medium);
     }

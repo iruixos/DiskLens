@@ -312,20 +312,26 @@ void Summary::set(const ScanSummary &value) {
 }
 void Summary::paintEvent(QPaintEvent *) {
     QPainter p(this); p.setRenderHint(QPainter::Antialiasing);
+    const bool skyline=theme::current()==Theme::Skyline;
     if (theme::developer()) {
         const auto card=rect().adjusted(0,0,-4,-4);
         p.fillRect(card.translated(4,4),QColor("#101215"));
         p.fillRect(card,QColor("#141619"));
         p.fillRect(card.adjusted(3,3,-3,-3),colors.panel);
-    } else if (theme::current()==Theme::Skyline) {
+    } else if (skyline) {
         p.setBrush(colors.panel);p.setPen(colors.border);
         p.drawRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5));
         const qreal h=height(),w=width();
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor("#f1f7fe"));
+        p.setBrush(colors.raised);
         p.drawPolygon(QPolygonF{{w-124,h-1},{w-70,1},{w-1,1},{w-1,h-1}});
-        p.setBrush(QColor("#e2effe"));
-        p.drawPolygon(QPolygonF{{w-70,h-1},{w-16,1},{w-1,1},{w-1,h-1}});
+        // Keep the slanted edge clear of the last counter on narrow windows.
+        if (w>=1150) {
+            p.setBrush(theme::skyline::blue);
+            p.drawPolygon(QPolygonF{{w-68,h-1},{w-14,1},{w-1,1},{w-1,h-1}});
+            p.setBrush(colors.link);
+            p.drawPolygon(QPolygonF{{w-54,h-1},{w-1,3},{w-1,h-1}});
+        }
     } else {
         p.setBrush(colors.panel);p.setPen(colors.border);
         p.drawRoundedRect(rect().adjusted(0,0,-1,-1),14,14);
@@ -346,9 +352,17 @@ void Summary::paintEvent(QPaintEvent *) {
         const int end=first+i*(width()-first)/3;
         if(i) {p.setPen(colors.line);p.drawLine(x,21,x,height()-21);}
         auto &c=cells[i];
-        auto base=c.color; base.setAlpha(24);
+        auto base=c.color,icon=c.color;
+        if (skyline) {
+            if (c.color==colors.warning) base=theme::skyline::yellow;
+            else if (i==0) base=theme::skyline::navy;
+            else if (i==1) base=theme::skyline::blue;
+            else if (i==2) base=theme::skyline::cyan;
+            else base=QColor("#ededeb");
+            icon=theme::skyline::tileText(colors,base);
+        } else base.setAlpha(24);
         p.setPen(Qt::NoPen);p.setBrush(base);p.drawRoundedRect(QRect(x+offset,(height()-side)/2,side,side),theme::radius(11),theme::radius(11));
-        paintSymbol(p,c.icon,c.color,x+offset+(side-23)/2,36,23);
+        paintSymbol(p,c.icon,icon,x+offset+(side-23)/2,36,23);
         const int start=x+offset+side+(compact?10:14);
         const int available=end-start-10;
         p.setFont(face(13,QFont::Medium));p.setPen(!i && values.partialUsage?colors.warning:colors.muted);p.drawText(start,25,c.label);
@@ -458,8 +472,8 @@ void Rank::paintEvent(QPaintEvent *) {
         const auto length=std::max(4.,w*ratio);
         QLinearGradient g(34,0,34+length,0);
         const bool skyline=theme::current()==Theme::Skyline;
-        g.setColorAt(0,skyline?QColor("#0066ea"):folder?colors.end:colors.accent);
-        g.setColorAt(1,skyline?QColor("#45b8ff"):accent);
+        g.setColorAt(0,skyline?colors.link:folder?colors.end:colors.accent);
+        g.setColorAt(1,skyline?theme::skyline::blue:accent);
         p.setBrush(g);p.drawRoundedRect(QRectF(34,barY,length,4),theme::radius(2),theme::radius(2));
     }
 }

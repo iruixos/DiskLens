@@ -68,6 +68,19 @@ void matching(Inventory disks) {
     auto a=fixture(false),b=fixture(true);
     auto result=compare(a,b);
     assert(result.state==Comparison::Ready && !result.partial);
+    // Loading off screen can add counts during the first resize, before
+    // the tab bar is shown. New and Gone must already fit on first paint.
+    {
+        ChangeView view;
+        view.resize(840,480);
+        view.setReport(&b,&result);
+        view.resize(1240,480);
+        view.show();
+        QApplication::processEvents();
+        auto bar=view.findChild<QTabBar*>("changeFilter");
+        assert(bar->tabText(Comparison::Gone).contains("  "));
+        assert(bar->rect().contains(bar->tabRect(Comparison::Gone)));
+    }
     auto &files=result.group(false,true,alloc);
     assert(files.count(Comparison::Growth)==2 && files.count(Comparison::Reduction)==3);
     assert(files.changed==6 && files.count(Comparison::Unchanged)==4);

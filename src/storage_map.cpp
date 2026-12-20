@@ -389,8 +389,9 @@ class StorageMap::Canvas final : public QWidget {
     void focusOutEvent(QFocusEvent *) override {update();}
     // Preview only direct children within a folder's tile. Limit the lookup
     // even if an exceptionally wide folder begins with many excluded links.
-    void preview(QPainter &p,Id node,QRectF area,QColor tint) const {
+    void preview(QPainter &p,Id node,QRectF area,QColor text,QColor detail) const {
         const auto &level=view.level;
+        const bool skyline=theme::current()==Theme::Skyline;
         const auto &r=*level.report;
         if (node+1>=r.starts.size() || area.width()<70 || area.height()<24) return;
         const auto total=level.size(node);
@@ -408,32 +409,33 @@ class StorageMap::Canvas final : public QWidget {
             auto band=QRectF(area.left(),y,area.width(),h-2);
             y+=h;
             p.setPen(Qt::NoPen);
-            auto shade=colors.page;
-            shade.setAlpha(n++%2?56:91);
+            auto shade=skyline?colors.panel:colors.page;
+            shade.setAlpha(skyline?(n%2?20:48):(n%2?56:91));
+            ++n;
             p.setBrush(shade);
             p.drawRoundedRect(band,theme::radius(4),theme::radius(4));
             if (h<21) continue;
             p.setFont(face(font(),12,QFont::Medium));
             auto label=band.adjusted(8,0,-8,0);
             if (area.width()>=128) {
-                paintSymbol(p,symbol(level,child),color(level,child),int(label.left()),int(label.center().y())-7,14);
+                paintSymbol(p,symbol(level,child),skyline?text:color(level,child),int(label.left()),int(label.center().y())-7,14);
                 label.setLeft(label.left()+19);
             }
-            p.setPen(colors.ink);
+            p.setPen(text);
             const auto size=amount(e.bytes,view.format);
             const int needed=p.fontMetrics().horizontalAdvance(size)+12;
             if (label.width()>needed+96) {
-                p.setPen(theme::mix(tint,colors.ink,.44));
+                p.setPen(detail);
                 p.drawText(label,Qt::AlignVCenter|Qt::AlignRight,size);
                 label.setRight(label.right()-needed);
-                p.setPen(colors.ink);
+                p.setPen(text);
             }
             p.drawText(label,Qt::AlignVCenter|Qt::AlignLeft,
                        p.fontMetrics().elidedText(level.name(child),Qt::ElideMiddle,int(label.width())));
         }
         if (n && area.bottom()-y>23) {
             p.setFont(face(font(),12));
-            p.setPen(theme::mix(tint,colors.ink,.44));
+            p.setPen(detail);
             p.drawText(QRectF(area.left(),y,area.width(),area.bottom()-y),Qt::AlignCenter,"Other");
         }
     }
@@ -446,38 +448,48 @@ class StorageMap::Canvas final : public QWidget {
         const auto id=level.rows[range.first];
         const bool group=range.group();
         const bool folder=level.branch(id);
-        const QColor ink=group?colors.snapshot:color(level,id);
         const auto base=colors.mapTiles[tile.tone];
+        const bool skyline=theme::current()==Theme::Skyline;
+        const auto label=skyline?theme::skyline::tileText(colors,base):colors.ink;
+        const auto ink=skyline?label:group?colors.snapshot:color(level,id);
+        const auto detail=skyline?label:theme::mix(ink,colors.ink,.44);
         p.save();
         p.setClipRect(cell);
         QLinearGradient fill(cell.topLeft(),cell.bottomRight());
-        const bool skyline=theme::current()==Theme::Skyline;
         QColor border;
         if (skyline) {
-            // A diagonal highlight follows the angle of the skyline header.
-            fill.setColorAt(0,theme::mix(base,colors.panel,.29));
-            fill.setColorAt(.55,theme::mix(base,colors.panel,.12));
-            fill.setColorAt(.554,theme::mix(base,colors.panel,.05));
-            fill.setColorAt(1,base);
-            border=active?colors.error:theme::mix(base,ink,.27);
+            // One sharp face parallel to the header, even on narrow tiles.
+            // Keep most of the tile at the exact swatch colour.
+            const QPointF normal(.8660254,.5);
+            fill.setFinalStop(cell.topLeft()+normal*QPointF::dotProduct(cell.bottomRight()-cell.topLeft(),normal));
+            fill.setColorAt(.71,base);
+            fill.setColorAt(.714,theme::mix(base,label==colors.ink?colors.panel:colors.ink,.10));
+            border=active?colors.ink:base;
         } else {
             fill.setColorAt(0,base);
             fill.setColorAt(1,theme::mix(base,colors.page,active?.1:.35));
             border=theme::current()==Theme::Contrast?ink:theme::mix(base,ink,.51);
             if (active) border=theme::mix(ink,colors.ink,.45);
         }
-        if (active && hasFocus()) border=colors.gold;
-        const auto stroke=active?(skyline?3.:2.25):1.;
+        if (!skyline && active && hasFocus()) border=colors.gold;
+        const auto stroke=active?(skyline?4.:2.25):1.;
         p.setPen(QPen(border,stroke));
         p.setBrush(fill);
         auto radius=theme::radius(qMin(8.,qMin(cell.width(),cell.height())/4));
         const auto inset=stroke/2;
         p.drawRoundedRect(cell.adjusted(inset,inset,-inset,-inset),radius,radius);
+        if (skyline && active && qMin(cell.width(),cell.height())>9) {
+            // The light inset remains visible even on a navy tile. Dashes
+            // distinguish keyboard focus without relying on a third colour.
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(colors.panel,1.5,hasFocus()?Qt::DashLine:Qt::SolidLine));
+            p.drawRoundedRect(cell.adjusted(2.5,2.5,-2.5,-2.5),radius,radius);
+        }
         if (cell.width()>=22 && cell.width()<66 && cell.height()>82) {
             p.translate(cell.left(),cell.bottom());
             p.rotate(-90);
             p.setFont(face(font(),12,QFont::DemiBold));
-            p.setPen(colors.ink);
+            p.setPen(label);
             auto title=group?number(range.end-range.first)+" items":level.name(id);
             p.drawText(QRectF(6,0,cell.height()-12,cell.width()),Qt::AlignCenter,
                        p.fontMetrics().elidedText(title,Qt::ElideMiddle,int(cell.height())-12));
@@ -494,13 +506,14 @@ class StorageMap::Canvas final : public QWidget {
             }
             if (large && (folder || group))
                 paintSymbol(p,Symbol::Chevron,ink,int(text.right())-14,int(text.top())+3,16);
-            p.setPen(colors.ink);
+            p.setPen(label);
             p.setFont(face(font(),large?16:13,QFont::DemiBold));
             p.drawText(QRectF(text.left(),text.top(),text.width(),h),Qt::AlignVCenter,
                 p.fontMetrics().elidedText(title,Qt::ElideMiddle,qMax(0,int(text.width())-(large && (folder||group)?18:0))));
             if (!group && folder && cell.height()>=106)
-                preview(p,id,cell.adjusted(7,pad+h+7,-7,-pad-24),ink);
+                preview(p,id,cell.adjusted(7,pad+h+7,-7,-pad-24),label,detail);
             if (text.height()>=h+18) {
+                if (skyline) p.setPen(label);
                 p.setFont(face(font(),large?14:12,QFont::Medium));
                 const QString size=amount(range.bytes,view.format);
                 const QString fraction=share(range.bytes,level.total);
@@ -508,7 +521,7 @@ class StorageMap::Canvas final : public QWidget {
                 if (p.fontMetrics().horizontalAdvance(size)<=box.width())
                     p.drawText(box,Qt::AlignVCenter|Qt::AlignLeft,size);
                 if (p.fontMetrics().horizontalAdvance(size+"    "+fraction)<box.width()) {
-                    p.setPen(theme::mix(ink,colors.ink,.44));
+                    p.setPen(detail);
                     p.drawText(box,Qt::AlignVCenter|Qt::AlignRight,fraction);
                 }
             }

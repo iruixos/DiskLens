@@ -1,6 +1,6 @@
 # Publishing DiskLens AppImage updates
 
-**DiskLens 1.1.0 RC1** uses the signed `preview` channel. A writable 1.0.0 or 1.1.0 beta AppImage can receive this build when **Include pre-releases** is enabled. Stable-only installations stay on stable releases. Builds earlier than 0.10.0alpha3 require a manual upgrade.
+**DiskLens 1.1.0 RC1 revision 2** uses the signed `preview` channel. A writable 1.0.0, 1.1.0 beta or original RC1 AppImage can receive this build when **Include pre-releases** is enabled. Stable-only installations stay on stable releases. Builds earlier than 0.10.0alpha3 require a manual upgrade.
 
 The desktop checks [iruixos/DiskLens](https://github.com/iruixos/DiskLens). It needs a published release with signed assets. A missing release leaves the running copy alone.
 
@@ -26,11 +26,11 @@ git rev-parse HEAD
 git ls-remote origin refs/heads/beta/1.1
 ```
 
-Create a draft GitHub Release with the tag **`release-1.1.0-rc1`** at the matching source commit on **`beta/1.1`**. Use the [RC1 changelog entry](CHANGELOG.md#110rc1) as its description. Upload **all 15 files** directly from the signed `dist/1.1.0rc1/` folder. Leave the filenames intact. The following three assets power in-app updates.
+Keep the original `release-1.1.0-rc1` tag and its assets intact. Create a draft GitHub Release with the tag **`release-1.1.0-rc1-r2`** at the matching source commit on **`beta/1.1`**. Use the [RC1 changelog entry](CHANGELOG.md#110rc1) as its description. Upload **all 15 files** directly from the signed `dist/1.1.0rc1/` folder. Leave the filenames intact. The following three assets power in-app updates.
 
 | Required asset | Purpose |
 | --- | --- |
-| `DiskLens-1.1.0rc1-x86_64.AppImage` | Final portable Linux desktop, including the pacman, DEB and RPM helper packages |
+| `DiskLens-1.1.0rc1-x86_64-r2.AppImage` | Final portable Linux desktop, including the pacman, DEB and RPM helper packages |
 | `updates-v1.json` | Signed version, channel, expiry, exact filename, byte count and SHA-256 |
 | `updates-v1.json.sig` | 64-byte Ed25519 signature over the exact JSON bytes |
 
@@ -43,7 +43,7 @@ Select **Set as a pre-release** and leave the current stable release as **Latest
 ## Build the next version
 
 1. Set `version` in `src/window.hpp` and add a single matching `## x.y.z`, `## x.y.zalphaN`, `## x.y.zbetaN` or `## x.y.zrcN` entry to [CHANGELOG.md](CHANGELOG.md). The builder embeds up to 64 KiB of that entry for the offline confirmation. Use simple Markdown. Images and links cannot open external resources.
-2. Set `packageRevision` to 1 for a new version. For a packaging-only correction of the same version, increment it in a clean tree. Revision 2 adds `-r2` before `.AppImage` and to the release label. Never change bytes under a previously signed version and revision.
+2. Set `packageRevision` to 1 for a new version. For a correction that keeps the same version, increment it in a clean tree. Revision 2 adds `-r2` before `.AppImage` and to the release label. Never change bytes under a previously signed version and revision.
 3. Follow the [portable build instructions](README.md#verifying-a-complete-local-release). The standard edition is `x86_64`. A local CPU-specific build has its own identity and can only receive the matching edition. Preserve the portable build's CPU and library requirements.
 4. Review and test the exact files before signing. The commands below assume Bash, the project root and an existing trusted Debian 13 build root. An already signed release skips this build step.
 
@@ -113,7 +113,7 @@ Only `verify --github` contacts GitHub from the signer. It compares the public m
 
 - Stable checks use [GitHub’s Latest download links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) under `https://github.com/iruixos/DiskLens/releases/latest/download/`. [Latest](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) excludes drafts and pre-releases.
 - With **Include pre-releases** enabled, a pre-release installation first takes a newer signed stable build if available. Otherwise DiskLens also reads [releases.atom](https://github.com/iruixos/DiskLens/releases.atom), tries up to five distinct release tags from this repository and chooses the highest compatible authenticated version. This works before the first stable release. Feed titles, dates and tags never determine version order.
-- The signer uses `beta-1.1.0-11` for `1.1.0beta11`, `release-1.1.0-rc1` for `1.1.0rc1` and `release-1.1.0` for the stable `1.1.0` build. Keep RC1 on `beta/1.1` and mark it as a pre-release on GitHub. The client discovers the actual tag from the feed and compares signed versions. Only the signed `stable` channel is eligible for stable-only checks. Publish the final `release-1.1.0` on `main` as Latest once the candidate is approved.
+- The signer uses `beta-1.1.0-11` for `1.1.0beta11`, `release-1.1.0-rc1-r2` for revision 2 of `1.1.0rc1` and `release-1.1.0` for the stable `1.1.0` build. Keep RC1 on `beta/1.1` and mark it as a pre-release on GitHub. The client discovers the actual tag from the feed and compares signed versions. Only the signed `stable` channel is eligible for stable-only checks. Publish the final `release-1.1.0` on `main` as Latest once the candidate is approved.
 
 For a live test, use a separate writable copy of the 1.0.0 AppImage. Check with **Include pre-releases** off first. It should ignore RC1. Enable the option and check again. Try **Later**, then select the pulsing version and **Restart & install**. Confirm the new version and bundled notes, then close and relaunch. The confirmation should appear only once.
 

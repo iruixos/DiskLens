@@ -564,6 +564,9 @@ void ChangeView::fit() {
     }
     if (filter->sizeHint().width()+net->sizeHint().width()+24>width())
         for (int i=0;i<filter->count();++i) filter->setTabText(i,directions[i]);
+    // The first comparison can add counts while this page is hidden.
+    // Invalidate the width cached for the shorter, unnumbered labels.
+    filter->updateGeometry();
     // Keep Folder reachable at minimum width alongside the signed values.
     const bool narrow=width()<970;
     table->setColumnWidth(Location,narrow?width()/7:width()/5);

@@ -25,10 +25,10 @@ QByteArray artwork(const QString &path,Theme id) {
     tint("#fb4a79",c.middle);
     tint("#ff923e",c.end);
     if (id==Theme::Skyline) {
-        tint("#ff3cac",QColor("#ff3c3c"));
-        tint("#ff617f",QColor("#ec102a"));
-        tint("#ff994a",QColor("#c90011"));
-        tint("#ffcc8c",QColor("#ceeaff"));
+        tint("#ff3cac",theme::skyline::red);
+        tint("#ff617f",c.accent);
+        tint("#ff994a",c.error);
+        tint("#ffcc8c",c.raised);
         tint("#ff9db2",Qt::white);
         for (auto value : {"#201520","#43182e","#291927"}) tint(value,c.ink);
         return svg;
@@ -87,7 +87,7 @@ void paintSkyline(QPainter &p,QSize size,int reserved,bool admin) {
         face(-2*H,a+.24*H,QColor(209,239,255,104));
         face(-2*H,a+.115*H,QColor(215,239,255,205));
         face(-2*H,a+.04*H,Qt::white);
-        face(a+.04*H,a+.086*H,QColor(admin?adminStripe:QColor("#e8001d")));
+        face(a+.04*H,a+.086*H,admin?adminStripe:theme::skyline::red);
     }
     face(b-.16*H,W+1,QColor(226,243,255,116));
     face(b-.065*H,W+1,QColor(232,245,255,203));
@@ -375,12 +375,14 @@ void BrandHeader::renderBanner() {
         const bool light=theme::light(variant);
         const auto label=light?colors.ink:colors.page;
         p.setPen(QPen(colors.gold,1));
-        p.setBrush(light?QColor("#ffda69"):colors.gold);
+        p.setBrush(variant==Theme::Skyline?theme::skyline::yellow:light?QColor("#ffda69"):colors.gold);
         p.drawRoundedRect(badge,theme::radius(8),theme::radius(8));
         paintSymbol(p,Symbol::Admin,label,badge.x()+11,badge.y()+7,18);
         p.setPen(label);
         p.drawText(badge.adjusted(36,0,-8,0),Qt::AlignLeft|Qt::AlignVCenter,text);
         p.fillRect(QRectF(0,h,w,3),variant==Theme::Skyline?adminStripe:colors.gold);
+    } else if (variant==Theme::Skyline) {
+        p.fillRect(QRectF(0,h,w,3),theme::skyline::red);
     } else {
         p.fillRect(QRectF(0,h,w,3),theme::brand({0,0},{qreal(w),0}));
     }

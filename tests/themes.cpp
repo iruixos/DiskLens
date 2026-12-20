@@ -65,6 +65,15 @@ void checkContrast(Theme id) {
     }
     // The strongest end of each map gradient is the hardest to read.
     for (auto fill:c.mapTiles) {
+        if (id==Theme::Skyline) {
+            // Names, icons, sizes and percentages share one ink. Include
+            // the brightest child band and both parts of the focus outline.
+            const auto ink=theme::skyline::tileText(c,fill);
+            assert(contrast(fill,ink)>=minimum);
+            assert(contrast(theme::mix(fill,c.panel,48./255),ink)>=minimum);
+            assert(contrast(c.panel,c.ink)>=minimum);
+            continue;
+        }
         assert(contrast(fill,c.ink)>=minimum && contrast(fill,c.gold)>=3);
         for (auto role:{c.link,c.folder,c.drive,c.snapshot,c.muted}) {
             assert(contrast(fill,role)>=3);
@@ -246,6 +255,19 @@ void checkMapTiles(int files) {
             auto fill=sample(x,y);
             if (x) assert(distinct(fill,sample(x-1,y)));
             if (y) assert(distinct(fill,sample(x,y-1)));
+            if (theme::current()==Theme::Skyline) {
+                // The middle stays saturated, including on grouped tiles.
+                assert(std::find(colors.mapTiles.begin(),colors.mapTiles.end(),fill)!=colors.mapTiles.end());
+                assert(fill.hsvSaturation()>180);
+                const double scale=image.devicePixelRatio();
+                const QRect title(qRound((64*x+9)*scale),qRound((64*y+8)*scale),
+                                  qRound(46*scale),qRound(17*scale));
+                double best=1;
+                for (int j=title.top();j<=title.bottom();++j)
+                    for (int k=title.left();k<=title.right();++k)
+                        best=std::max(best,contrast(fill,image.pixelColor(k,j)));
+                assert(best>=4.5);
+            }
         }
         // A hovered tile replaces the selection highlight. Moving away
         // must restore the original pixels for files and groups alike.

@@ -4,6 +4,8 @@
 
 **DiskLens 1.1.0 RC1** is the first release candidate. It keeps the features and settings from Beta 11.
 
+**Revision 2** gives Skyline a brighter Storage map with dark labels on vivid tiles and white labels on deep blue. File types, File age and the summary icons use the same palette. In every theme, the Changes filters now make room for their counts the first time you open the tab.
+
 - After an all-drives scan, open **Drives** to hide a drive or mount. Choose **Show all** to restore the full report without scanning again.
 - Click column headings to sort results. Explore **File age** and **Changes → Summary** to find out what grew between scans.
 - Choose **Skyline** in **Settings → Themes**, or use the diagonal tile to switch between iruixos Dark and Light.

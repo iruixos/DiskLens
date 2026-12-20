@@ -121,14 +121,15 @@ const Palette palettes[]={
         {"#ffc440","#69bcff","#ab94ff","#57e8ae","#ff966e","#35d4ee","#ff8ba1","#aada85","#ffab7b","#57d5c4","#bac4ef","#a3b4cb"},
         {"#654c22","#283868","#285c48","#503264","#195669","#662e3c"}},
     {"Skyline",
-        "#f1f7fe","#ffffff","#e7f1fd","#ccdef2","#bdd3eb","#d5eaff",
-        "#0b203e","#244065","#405978",
-        "#d70721","#d5091d","#cf0914",
-        "#0048ae","#004d9f","#005690","#003987",
-        "#00614d","#86410a","#af1022","#8c4000",
-        "#627d9c",
-        {"#0044be","#d30715","#564bad","#9e5000","#02659e","#005da5","#682f93","#007578","#bc1b43","#1963b3","#77581a","#435a72"},
-        {"#80c0ff","#a1e9f7","#ffbcb0","#b0b4ff","#ffe192","#cbdcf2"}},
+        "#f7fbff","#ffffff","#eaf5ff","#c3d8e8","#b2cce4","#cceaff",
+        "#060c1c","#173259","#354d68",
+        "#e41003","#dc0c02","#d90802",
+        "#0048cb","#003db5","#005294",theme::skyline::navy,
+        "#006334","#854000","#940306","#7b3b00",
+        "#486887",
+        {"#0046cf","#bf1400","#183687","#994600","#005b8f","#00529f","#1a1f7b","#00712d","#cc1300","#007078","#806200","#384457"},
+        {theme::skyline::blue,theme::skyline::yellow,theme::skyline::red,
+         theme::skyline::navy,theme::skyline::green,theme::skyline::cyan}},
 };
 static_assert(std::size(palettes)==size_t(Theme::Count));
 Palette active=palettes[0];
@@ -488,12 +489,18 @@ void apply(Theme id,unsigned highlight) {
         css.replace(QRegularExpression(R"(border(?:-(?:top|bottom)-(?:left|right))?-radius:\s*\d+px)"),
                     "border-radius:2px");
         css+=QStringLiteral(R"(
-        QTabBar#tabs::tab:selected {color:#c60019; border-bottom:3px solid #df061c;}
-        QPushButton { background:#ffffff; font-weight:500; border-color:#7e9ab9; }
-        QPushButton:hover { border-color:#0059cf; background:#e3efff; }
+        QTabBar#tabs::tab:selected {color:#bd1001; border-bottom:3px solid #ff1701;}
+        QTabBar#rankLimit::tab:selected, QTabBar#rankScope::tab:selected, QTabBar#mapScope::tab:selected,
+        QTabBar#typeScope::tab:selected, QTabBar[changes="true"]::tab:selected {
+            background:@link; color:#ffffff;
+        }
+        QPushButton { background:#ffffff; font-weight:500; border-color:@control; }
+        QPushButton:hover { border-color:@link; background:#e3f4ff; }
+        QComboBox, QLineEdit, QDateEdit { background:#ffffff; }
         QPushButton#scan, QPushButton#startTarget, QPushButton#saveSettings {font-weight:600; color:#ffffff;}
-        QFrame#card, QFrame#mapSide { border:1px solid #bfd7f1; }
-        QHeaderView::section {background:#e5f0ff; color:#133964;}
+        QHeaderView::section { background:#ffffff; color:palette(text); border-bottom:2px solid @link; }
+        QHeaderView::section:hover { background:@link; color:#ffffff; }
+        QListWidget#settingsSections::item:selected { background:#ffffff; color:@link; border-left:3px solid #ff1701; }
         )");
     }
 

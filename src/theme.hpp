@@ -26,6 +26,12 @@ using Tint = QColor Palette::*;
 extern const Palette &colors;
 
 namespace theme {
+// Skyline uses the same solid colours for map tiles, charts and wayfinding.
+namespace skyline {
+inline constexpr QColor red{0xff,0x17,0x01}, blue{0x2e,0xae,0xf7}, navy{0x1a,0x1f,0x7b};
+inline constexpr QColor cyan{0x1d,0xdc,0xf6}, green{0x68,0xd4,0x0d}, yellow{0xff,0xd8,0x00};
+inline QColor tileText(const Palette &c,QColor fill) {return fill==navy?c.panel:c.ink;}
+}
 const Palette &palette(Theme id);
 Theme current();
 void apply(Theme id=Theme::Dark,unsigned highlight=defaultHighlight);
