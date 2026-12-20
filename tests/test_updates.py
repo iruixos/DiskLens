@@ -143,6 +143,14 @@ class ReleaseTests(unittest.TestCase):
         raw = json.dumps(doc).encode()
         return raw, self.sign(raw)
 
+    @contextmanager
+    def updater_clock(self):
+        # Only intercept updater waits. subprocess may also sleep while it
+        # waits for OpenSSL, especially when other tests are running.
+        with patch.object(releases, 'time', wraps=time) as clock:
+            clock.sleep.return_value = None
+            yield clock
+
     def metadata_for(self, stable, /, **tags):
         """Resolve by tag and file, independent of worker start/completion order."""
         def read(leaf, limit, source_tag=None, *, connections):
@@ -163,6 +171,27 @@ class ReleaseTests(unittest.TestCase):
         with patch('releases.atom_tags') as feed, patch('releases.metadata', side_effect=self.metadata_for(self.pair('2.0.10'))):
             self.assertIsNone(releases.latest(self.key, self.edition)[0].source_tag)
             feed.assert_not_called()
+
+    def test_release_candidate_is_a_preview_with_either_github_tag(self):
+        version = '1.1.0rc1'
+        label = releases.release_label(version, 1)
+        self.assertEqual(label, 'release-1.1.0-rc1')
+        self.assertEqual(releases.release_label('1.1.0rc2', 2), 'release-1.1.0-rc2-r2')
+        self.assertEqual(releases.channel_for(version), 'preview')
+        current = releases.order('1.1.0beta11', 1)
+        stable = self.pair('1.0.0')
+        with patch.dict(self.doc, tag=label):
+            candidate = self.pair(version)
+        for tag in (label, 'release-1.1.0rc1'):
+            read = self.metadata_for(stable, **{tag: candidate})
+            with self.subTest(tag=tag), patch('releases.atom_tags', return_value=[tag]) as feed, \
+                    patch('releases.metadata', side_effect=read):
+                self.assertEqual(releases.latest(self.key, self.edition)[0].version, '1.0.0')
+                feed.assert_not_called()
+                release, _, _ = releases.latest(self.key, self.edition, current=current,
+                                                include_prereleases=True)
+                self.assertEqual((release.version, release.label, release.source_tag), (version, label, tag))
+                self.assertEqual(release.url, f'{releases.ROOT}/download/{tag}/DiskLens-{version}-x86_64.AppImage')
 
     def test_stable_pair_overlaps_and_waits_for_both_files(self):
         read = self.metadata_for(self.pair('2.0.10'))
@@ -190,10 +219,10 @@ class ReleaseTests(unittest.TestCase):
                 raise UpdateError('limited' if leaf == limited else 'offline')
 
             with (self.subTest(limited=limited), patch('releases.metadata', side_effect=read),
-                  patch('releases.atom_tags') as feed, patch('releases.time.sleep') as retry,
+                  patch('releases.atom_tags') as feed, self.updater_clock() as clock,
                   self.assertRaisesRegex(UpdateError, '^limited$')):
                 releases.latest(self.key, self.edition, include_prereleases=True)
-            retry.assert_not_called()
+            clock.sleep.assert_not_called()
             feed.assert_not_called()
 
     def test_parallel_previews_stay_bounded_and_ignore_completion_order(self):
@@ -281,7 +310,7 @@ class ReleaseTests(unittest.TestCase):
     def test_picker_feed_failure_allows_verified_latest_and_rejects_changed_selection(self):
         current = releases.order('2.1.0beta1', 1)
         with patch('releases.metadata', side_effect=self.pair('2.0.10')), \
-             patch('releases.atom_tags', side_effect=UpdateError('feed')), patch('time.sleep'):
+             patch('releases.atom_tags', side_effect=UpdateError('feed')), self.updater_clock():
             choices = releases.version_choices(self.key, self.edition, current, include_prereleases=True)
         self.assertEqual([c.release.version for c in choices], ['2.0.10'])
         self.assertEqual(choices.warning, 'feed')
@@ -302,7 +331,7 @@ class ReleaseTests(unittest.TestCase):
         raw, sig = self.pair('1.0.9')
         files = [*self.pair('1.0.10'), raw, UpdateError('offline'), sig]
         with (patch('releases.metadata', side_effect=files) as read,
-              patch('releases.atom_tags', side_effect=[[], ['older']]) as feed, patch('time.sleep')):
+              patch('releases.atom_tags', side_effect=[[], ['older']]) as feed, self.updater_clock()):
             result = releases.version_choices(self.key, self.edition, releases.order('1.1.0beta1', 1),
                                               include_prereleases=True)
         self.assertEqual([c.release.version for c in result], ['1.0.10', '1.0.9'])
@@ -316,7 +345,7 @@ class ReleaseTests(unittest.TestCase):
                  *self.pair('1.0.8'), *self.pair('1.0.7'), UpdateError('missing')]
         with (patch('releases.metadata', side_effect=files),
               patch('releases.atom_tags', return_value=['timeout', 'other', 'older', 'unsigned']),
-              patch('time.sleep'), patch('releases.download') as download):
+              self.updater_clock(), patch('releases.download') as download):
             result = releases.version_choices(self.key, self.edition, current, include_prereleases=False)
         self.assertEqual([c.release.version for c in result], ['1.0.10', '1.0.8', '1.0.7'])
         self.assertEqual(result.warning, 'offline')
@@ -328,19 +357,19 @@ class ReleaseTests(unittest.TestCase):
         for reason in ('limited', 'offline'):
             def slow_feed(limit):
                 if reason == 'offline':
-                    clock.return_value += releases.PICKER_SCAN_SECONDS
+                    clock.monotonic.return_value += releases.PICKER_SCAN_SECONDS
                 return ['first', 'second']
 
             with (self.subTest(reason=reason),
                   patch('releases.metadata', side_effect=[*stable, UpdateError(reason)]) as read,
                   patch('releases.atom_tags', side_effect=slow_feed),
-                  patch('time.monotonic', return_value=100) as clock,
-                  patch('time.sleep') as sleep):
+                  self.updater_clock() as clock):
+                clock.monotonic.return_value = 100
                 result = releases.version_choices(self.key, self.edition, current, include_prereleases=False)
                 self.assertEqual([c.release.version for c in result], ['1.0.10'])
                 self.assertEqual(result.warning, reason)
                 self.assertEqual(read.call_count, 2 if reason == 'offline' else 3)
-                sleep.assert_not_called()
+                clock.sleep.assert_not_called()
 
     def test_picker_limits_and_stale_cache_cannot_bypass_filters(self):
         stable = self.pair('1.0.10')
@@ -351,7 +380,8 @@ class ReleaseTests(unittest.TestCase):
                 return releases.version_choices(self.key, self.edition, releases.order('1.1.0beta1', 1),
                                                  include_prereleases=previews, cache=cache, refresh=refresh)
         with (patch('releases.atom_tags', return_value=['new', 'old']) as feed,
-              patch('time.monotonic', return_value=100) as clock, patch('time.sleep') as sleep):
+              self.updater_clock() as clock):
+            clock.monotonic.return_value = 100
             first = browse(True, *self.pair('1.1.0beta2'), *self.pair('1.0.9'))
             self.assertEqual(len(first), 3)
             # A normal reopen reads Latest and Atom but rechecks saved signed tag pairs locally.
@@ -359,14 +389,14 @@ class ReleaseTests(unittest.TestCase):
             limited = browse(True, UpdateError('limited'), refresh=True)
             self.assertEqual(limited, first)
             self.assertEqual(limited.warning, 'limited')
-            sleep.assert_not_called()
+            clock.sleep.assert_not_called()
             feed.side_effect = UpdateError('limited')
-            clock.return_value = 200
+            clock.monotonic.return_value = 200
             result = browse(False)
             self.assertEqual([c.release.version for c in result], ['1.0.10', '1.0.9'])
             self.assertEqual(result.warning, 'limited')
             # Reopening never renews a cached manifest's original lifetime.
-            clock.return_value = 100 + releases.PICKER_CACHE_SECONDS
+            clock.monotonic.return_value = 100 + releases.PICKER_CACHE_SECONDS
             self.assertEqual([c.release.version for c in browse(False)], ['1.0.10'])
             self.assertFalse(cache)
 
@@ -392,7 +422,8 @@ class ReleaseTests(unittest.TestCase):
                 else:
                     feed.return_value = ['another']
                     files.append(UpdateError('missing'))
-                with patch('releases.metadata', side_effect=files), patch('time.time', return_value=now):
+                with patch('releases.metadata', side_effect=files), self.updater_clock() as clock:
+                    clock.time.return_value = now
                     result = releases.version_choices(self.key, self.edition, current, include_prereleases=False,
                                                       cache=cache, refresh=failure != 'expired')
                 self.assertEqual([c.release.version for c in result], ['1.0.10'])
@@ -431,7 +462,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertIsNone(install.check(lambda *_: None))
             automatic.assert_not_called()
         with (patch('releases.metadata', side_effect=[raw, sig]*4),
-              patch('releases.atom_tags', return_value=[]), patch('time.sleep')):
+              patch('releases.atom_tags', return_value=[]), self.updater_clock()):
             with self.assertRaisesRegex(UpdateError, 'selection'):
                 install.select(item.digest, lambda *_: None, include_prereleases=False)
             self.assertEqual(install.list_versions(include_prereleases=False)[0].release, item)
@@ -737,14 +768,11 @@ class ReleaseTests(unittest.TestCase):
     def test_refetch_mismatched_metadata_only_once(self):
         item, raw, signature = self.release()
         for last in (signature, b'x' * 64):
-            # Only count the updater's backoff. Waiting for OpenSSL can also
-            # call time.sleep in subprocess when the system is busy.
             proofs = iter([b'x' * 64, last])
             def fetch(leaf, limit, **kwargs):
                 return raw if leaf == releases.NAME else next(proofs)
             with patch('releases.metadata', side_effect=fetch) as get, \
-                 patch('releases.time', wraps=time) as clock:
-                clock.sleep.return_value = None
+                 self.updater_clock() as clock:
                 if last == signature:
                     self.assertEqual(releases.latest(self.key, self.edition)[0], item)
                 else:

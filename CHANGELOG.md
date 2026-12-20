@@ -1,5 +1,15 @@
 # DiskLens release notes
 
+## 1.1.0rc1
+
+**DiskLens 1.1.0 RC1** is the first release candidate. It keeps the features and settings from Beta 11.
+
+- After an all-drives scan, open **Drives** to hide a drive or mount. Choose **Show all** to restore the full report without scanning again.
+- Click column headings to sort results. Explore **File age** and **Changes → Summary** to find out what grew between scans.
+- Choose **Skyline** in **Settings → Themes**, or use the diagonal tile to switch between iruixos Dark and Light.
+
+Standard scans work without an admin helper. The 1.0.0 helper remains compatible. When you install the final stable release, DiskLens turns off **Include pre-releases** and keeps your update schedule.
+
 ## 1.1.0beta11
 
 **Skyline** brings a blue city skyline, white rooftops and red highlights to DiskLens. Try it in **Settings → Themes**, first in the third row.

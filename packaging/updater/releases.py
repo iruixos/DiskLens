@@ -73,6 +73,8 @@ def release_label(version, revision):
     major, minor, patch, stage, number, _ = order(version, revision)
     if STAGES[stage] == 'beta':
         return f'beta-{major}.{minor}.{patch}-{number}{suffix(revision)}'
+    if STAGES[stage] == 'rc':
+        return f'release-{major}.{minor}.{patch}-rc{number}{suffix(revision)}'
     return f'release-{version}{suffix(revision)}'
 
 
