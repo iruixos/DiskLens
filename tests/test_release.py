@@ -1,9 +1,10 @@
-"""Check folder contents independently from artifact and digest verification."""
+"""Check release folders, documentation and hosted asset metadata."""
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from release import inventory, verify_guides
+from release import inventory, verify_guides, verify_published
 
 
 class InventoryTests(unittest.TestCase):
@@ -30,10 +31,40 @@ class InventoryTests(unittest.TestCase):
         for guide in ("README.md", "UPDATES.md", "THIRD_PARTY.md"):
             (self.dist / guide).write_text(text)
         verify_guides(self.dist, "1.2.3", 1)
-        for stale in (text + " dist/1.2.2/", text.replace("release-1.2.3", "release-1.2.2")):
+        for stale in (text + " dist/1.2.2/", text.replace("release-1.2.3", "release-1.2.2"),
+                      text.replace("release-1.2.3", "release-1.2.3-rc1-r3")):
             (self.dist / "UPDATES.md").write_text(stale)
             with self.assertRaises(ValueError):
                 verify_guides(self.dist, "1.2.3", 1)
+
+    def public_release(self):
+        for name in ("updates-v1.json", "updates-v1.json.sig", "DiskLens-1.2.3-third-party-sources.tar"):
+            (self.dist / name).touch()
+        return dict(tag_name="release-1.2.3", draft=False, prerelease=False,
+                    html_url="https://github.com/iruixos/DiskLens/releases/tag/release-1.2.3",
+                    assets=[dict(name=p.name, size=0, state="uploaded", digest="sha256:" + sha256().hexdigest())
+                            for p in self.dist.iterdir()])
+
+    def test_public_source_zip_and_description(self):
+        release = self.public_release()
+        self.assertEqual(verify_published(self.dist, "1.2.3", 1, release), 15)
+        release["assets"] = [a for a in release["assets"] if not a["name"].endswith("-source.zip")]
+        release["body"] = "[Guide](./Workshop/guide.md) [Download](dist/1.2.3/app)"
+        with self.assertRaises(ValueError) as error:
+            verify_published(self.dist, "1.2.3", 1, release)
+        self.assertIn("DiskLens-1.2.3-source.zip", str(error.exception))
+        self.assertIn("Workshop", str(error.exception))
+
+    def test_public_release_flags_and_integrity(self):
+        for change in (dict(prerelease=True), dict(draft=True), dict(tag_name="release-1.2.2"),
+                       dict(body="[Download](../dist/1.2.3/app)")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify_published(self.dist, "1.2.3", 1, self.public_release() | change)
+        for change in (dict(size=1), dict(state="pending"), dict(digest=None), dict(digest="sha256:" + "0"*64)):
+            release = self.public_release()
+            release["assets"][0].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify_published(self.dist, "1.2.3", 1, release)
 
     def test_metadata_requires_both_files(self):
         self.assertFalse(self.check()[-1])

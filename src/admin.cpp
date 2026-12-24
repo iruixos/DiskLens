@@ -20,10 +20,10 @@ constexpr uint32_t beforeTimings=0x444c5302, beforeSnapshots=0x444c5303, magic=0
 constexpr uint8_t update=1, finished=2, condensedReport=3, targetFailed=4, activityUpdate=5;
 constexpr uint8_t typedReport=6, typedCondensed=7, rankedCondensed=8;
 constexpr uint8_t datedReport=9, datedCondensed=10;
-constexpr uint8_t sizedReport=11, sizedCondensed=12;
+constexpr uint8_t sizedReport=11, sizedCondensed=12, mountCondensed=13;
 // Each additional initial resume opts into the next backward-compatible
 // extension. No new commands or D-Bus methods are required.
-constexpr unsigned activityLevel=1, typeLevel=2, rankingLevel=3, dateLevel=4, sizeLevel=5;
+constexpr unsigned activityLevel=1, typeLevel=2, rankingLevel=3, dateLevel=4, sizeLevel=5, mountLevel=6;
 
 void check(bool valid) {
     if (!valid) throw std::runtime_error("Invalid or incompatible administrator scan data.");
@@ -84,7 +84,11 @@ public:
         const bool sendRanks=condensed && level>=rankingLevel;
         const bool sendDates=level>=dateLevel;
         const bool sendSizes=level>=sizeLevel;
-        if (sendSizes) u8(condensed?sizedCondensed:sizedReport);
+        // A complete index already contains every file. Only send the
+        // extra per-mount information when compaction dropped entries.
+        const bool sendMounts=level>=mountLevel && condensed && r.collectedByMount;
+        if (sendMounts) u8(mountCondensed);
+        else if (sendSizes) u8(condensed?sizedCondensed:sizedReport);
         else if (sendDates) u8(condensed?datedCondensed:datedReport);
         else if (sendRanks) u8(rankedCondensed);
         else if (sendTypes) u8(condensed?typedCondensed:typedReport);
@@ -125,13 +129,21 @@ public:
         }
         // Only condensed reports need direct rankings. Two bounded lists
         // per requested metric refer to retained IDs.
-        if (sendRanks) for (auto metric:{SizeMetric::Allocated,SizeMetric::Apparent}) {
-            if (metric==SizeMetric::Apparent && !sendSizes) break;
-            for (bool history:{false,true}) {
-                const auto &list=r.ranking(history,metric).direct;
-                u8(list.size());
-                for (auto folder:list) {u32(folder.id);u64(folder.bytes);}
+        auto direct=[&](const ReportStats &stats) {
+            for (auto metric:{SizeMetric::Allocated,SizeMetric::Apparent}) {
+                if (metric==SizeMetric::Apparent && !sendSizes) break;
+                for (bool history:{false,true}) {
+                    const auto &list=stats.ranking(history,metric).direct;
+                    u8(list.size());
+                    for (auto folder:list) {u32(folder.id);u64(folder.bytes);}
+                }
             }
+        };
+        if (sendRanks) direct(r);
+        if (sendMounts) for (const auto &stats:r.byMount) {
+            for (const auto &scope:stats.fileTypes.scopes)
+                for (const auto &t:scope) {u64(t.bytes);u64(t.files);}
+            direct(stats);
         }
         flush();
     }
@@ -192,9 +204,10 @@ public:
     }
     Report report(bool external,unsigned &unknown,uint8_t message,uint32_t protocol,std::stop_token stop,
                   Progress &progress) {
-        const bool hasSizes=message==sizedReport || message==sizedCondensed;
+        const bool hasMounts=message==mountCondensed;
+        const bool hasSizes=message==sizedReport || message==sizedCondensed || hasMounts;
         const bool hasDates=message==datedReport || message==datedCondensed || hasSizes;
-        const bool hasRanks=message==rankedCondensed || message==datedCondensed || message==sizedCondensed;
+        const bool hasRanks=message==rankedCondensed || message==datedCondensed || message==sizedCondensed || hasMounts;
         const bool condensed=message==condensedReport || message==typedCondensed || hasRanks;
         const bool hasTypes=message==typedReport || message==typedCondensed || hasRanks || hasDates;
         const auto &target=progress.target;
@@ -322,10 +335,10 @@ public:
         if (hasRanks) {
             check(r.condensed());
             r.collectedRankings=true;
-            auto readDirect=[&](Report::Ranking &scope,bool history,bool apparent) {
-                auto &list=scope.direct;
+            auto readDirect=[&](ReportStats &stats,bool history,bool apparent,Id mount) {
+                auto &list=stats.ranking(history,apparent?SizeMetric::Apparent:SizeMetric::Allocated).direct;
                 uint64_t available=0,fileCount=0;
-                for (auto category:r.fileTypes.scopes[history]) {
+                for (auto category:stats.fileTypes.scopes[history]) {
                     available+=category.bytes;
                     fileCount+=category.files;
                 }
@@ -335,6 +348,7 @@ public:
                     const DirectFolder folder{u32(),u64()};
                     check(folder.id<entries && (apparent?folder.bytes!=unknownSize:folder.bytes<=available));
                     const auto &e=r.items[folder.id];
+                    check(mount==none || e.volume==mount);
                     check(e.has(Directory) && !(e.flags&(Root|Duplicate)) && e.has(InSnapshot)==history);
                     check(list.empty() || list.back().precedes(folder));
                     check(std::ranges::none_of(list,[&](auto f){return f.id==folder.id;}));
@@ -342,11 +356,39 @@ public:
                     list.push_back(folder);
                 }
             };
-            readDirect(r.live,false,false);
-            readDirect(r.history,true,false);
-            if (hasSizes) {
-                readDirect(r.apparentLive,false,true);
-                readDirect(r.apparentHistory,true,true);
+            auto allDirect=[&](ReportStats &stats,Id mount) {
+                for (bool apparent:{false,true}) {
+                    if (apparent && !hasSizes) break;
+                    for (bool history:{false,true}) readDirect(stats,history,apparent,mount);
+                }
+            };
+            allDirect(r,none);
+            if (hasMounts) {
+                check(volumes>1 && uint64_t(volumes)*2*typeCount*16<=remaining);
+                auto left=r.fileTypes.scopes;
+                r.byMount.resize(volumes);
+                for (Id i=0;i<volumes;++i) {
+                    const auto &m=r.perVolume[i];
+                    auto filesLeft=m.files;
+                    auto &stats=r.byMount[i];
+                    for (bool history:{false,true}) {
+                        auto bytesLeft=history?m.snapshotBytes:m.liveBytes();
+                        for (unsigned k=0;k<typeCount;++k) {
+                            auto &limit=left[history][k];
+                            auto &t=stats.fileTypes.scopes[history][k];
+                            t={u64(),u64()};
+                            check(t.bytes<=bytesLeft && t.files<=filesLeft && (!t.bytes || t.files));
+                            check(t.bytes<=limit.bytes && t.files<=limit.files);
+                            check(!history || !t.files || m.snapshotsIncluded);
+                            limit.bytes-=t.bytes; limit.files-=t.files;
+                            bytesLeft-=t.bytes; filesLeft-=t.files;
+                        }
+                    }
+                    allDirect(stats,i);
+                }
+                for (const auto &types:left)
+                    for (auto t:types) check(!t.files && !t.bytes);
+                r.collectedByMount=true;
             }
         }
         return r;
@@ -389,7 +431,7 @@ void serve(Channel channel,const Inventory &inventory,bool external,Progress &pr
         if (rc>0) {
             if (read(channel.input,&command,1)!=1) return;
             if (negotiating && command=='R') {
-                if (++level==sizeLevel) negotiating=false;
+                if (++level==mountLevel) negotiating=false;
             } else {
                 negotiating=false;
                 if (command=='S') worker.request_stop();
@@ -451,7 +493,7 @@ Report receive(Channel channel,bool external,Progress &progress,std::stop_token 
     if (progress.includeSnapshots && protocol!=magic)
         throw std::runtime_error("Update disklens-admin to 0.5.3 to include snapshots in administrator scans.");
     const bool timed=protocol!=beforeTimings;
-    sendBytes(channel.output,progress.includeSnapshots?"ARRRRR":"GRRRRR",protocol==magic?sizeLevel+1:1);
+    sendBytes(channel.output,progress.includeSnapshots?"ARRRRRR":"GRRRRRR",protocol==magic?mountLevel+1:1);
     char previous='R';
     ScanActivity sample;
     uint8_t message;
@@ -460,7 +502,7 @@ Report receive(Channel channel,bool external,Progress &progress,std::stop_token 
         if (message==finished || message==condensedReport) break;
         if (protocol==magic && (message==typedReport || message==typedCondensed || message==rankedCondensed ||
                                 message==datedReport || message==datedCondensed ||
-                                message==sizedReport || message==sizedCondensed)) break;
+                                message==sizedReport || message==sizedCondensed || message==mountCondensed)) break;
         if (message==targetFailed && !progress.target.all()) throw TargetError(in.text(1024));
         const bool detailed=message==activityUpdate && protocol==magic;
         check(detailed || message==update);
@@ -512,10 +554,14 @@ Report receive(Channel channel,bool external,Progress &progress,std::stop_token 
     progress.enter(Progress::Transferring);
     auto r=in.report(external,unknown,message,protocol,stop,progress);
     rankMetadata(r,progress,stop);
-    if (r.collectedRankings) for (auto scope:{&r.live,&r.history})
-        for (auto folder:scope->direct) check(folder.bytes<=r.items[folder.id].bytes);
-    if (r.collectedRankings) for (auto scope:{&r.apparentLive,&r.apparentHistory})
-        for (auto folder:scope->direct) check(folder.bytes<=r.items[folder.id].apparent);
+    auto validate=[&](const ReportStats &stats) {
+        for (auto scope:{&stats.live,&stats.history})
+            for (auto folder:scope->direct) check(folder.bytes<=r.items[folder.id].bytes);
+        for (auto scope:{&stats.apparentLive,&stats.apparentHistory})
+            for (auto folder:scope->direct) check(folder.bytes<=r.items[folder.id].apparent);
+    };
+    if (r.collectedRankings) validate(r);
+    if (r.collectedByMount) for (const auto &stats:r.byMount) validate(stats);
     return r;
 }
 }

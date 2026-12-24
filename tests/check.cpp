@@ -51,10 +51,12 @@ void checkFileTypes(const Inventory &,void (*)(QWidget &));
 void testRanks(const Inventory &,void (*)(QWidget &));
 void testFilters(const Inventory &,void (*)(QWidget &));
 void testSizes(const Inventory &,void (*)(QWidget &));
+void testSorting();
 void testTerminal(void (*)(QWidget &));
 void testHelperPackages(void (*)(QWidget &));
 void testChanges(const Inventory &,void (*)(QWidget &));
 void testThemes(const Inventory &,void (*)(QWidget &));
+void testDrives(const Inventory &,void (*)(QWidget &));
 void verifyMapTotals(const Report &);
 void fixtureSubvolumes(const char *,const char *);
 void fixtureSecondSnapshot(const char *);
@@ -402,6 +404,33 @@ static void checkFooter(Window &w) {
     }
 }
 
+// The branch can still respond to clicks when a stylesheet has hidden
+// its arrow. Compare just the painted indicator on the selected row.
+static void checkBranchArrow(QTreeView *view,const QModelIndex &folder) {
+    const auto previous=view->currentIndex();
+    const bool expanded=view->isExpanded(folder);
+    view->setCurrentIndex(folder);
+    view->scrollTo(folder);
+    QApplication::processEvents();
+    auto centre=[&] {
+        const auto rect=view->visualRect(folder);
+        return QPoint(rect.left()-view->indentation()/2,rect.center().y());
+    };
+    auto arrow=[&] {
+        assert(view->selectionModel()->isSelected(folder));
+        QRect region(0,0,13,13);
+        region.moveCenter(centre());
+        assert(view->viewport()->rect().contains(region));
+        return view->viewport()->grab(region).toImage();
+    };
+    auto before=arrow();
+    QTest::mouseClick(view->viewport(),Qt::LeftButton,{},centre());
+    QApplication::processEvents();
+    assert(view->isExpanded(folder)!=expanded && arrow()!=before);
+    view->setExpanded(folder,expanded);
+    view->setCurrentIndex(previous);
+}
+
 static void checkUI(const Inventory &drives) {
     QVector<QDBusMessage> calls;
     bool fallback=false;
@@ -538,6 +567,8 @@ static void checkUI(const Inventory &drives) {
     auto root=treeModel->index(0,0);
     assert(treeModel->rowCount(root)==7);
     assert(tree->currentIndex().parent()==root);
+    checkBranchArrow(tree,root);
+    checkBranchArrow(tree,tree->currentIndex());
     tree->expand(tree->currentIndex());
     tabs->setCurrentIndex(0);
     QTest::mouseClick(w.findChild<QAbstractButton*>("file3"),Qt::LeftButton);
@@ -563,6 +594,7 @@ static void checkUI(const Inventory &drives) {
     QPersistentModelIndex projects=model->index(1,0);
     assert(movies.data()=="Movies" && projects.data()=="Projects");
     assert(!items->isExpanded(movies) && !items->isExpanded(projects));
+    checkBranchArrow(items,movies);
     assert(items->indexBelow(movies)==projects);
     assert(model->index(0,ItemModel::Drive).data().toString()=="nvme0n1  ·  Storage");
     auto *openItem=w.findChild<QPushButton*>("openItem");
@@ -600,6 +632,25 @@ static void checkUI(const Inventory &drives) {
     assert(!items->isExpanded(movies) && items->currentIndex()==movies);
     openItem->click();
     assert(calls.last().member()=="ShowFolders" && calls.last().arguments()[0].toStringList()[0].endsWith("/Storage/Movies"));
+
+    // A collapsed folder must not leave a hidden child in a multi-selection.
+    arrow(movies);
+    items->setCurrentIndex(movies);
+    auto selection=items->selectionModel();
+    auto selected=w.findChild<QLabel*>("selectionTotal");
+    const auto folderTotal=selected->text().section("selected",1);
+    selection->select(aurora,QItemSelectionModel::Select|QItemSelectionModel::Rows);
+    assert(selected->text().startsWith("2 selected") && selected->text().section("selected",1)==folderTotal);
+    assert(selected->toolTip().contains("1 row is already included"));
+    assert(!openItem->isEnabled());
+    selection->select(projects,QItemSelectionModel::Select|QItemSelectionModel::Rows);
+    assert(selected->text().startsWith("3 selected"));
+    sortBySize();
+    sortBySize();
+    assert(selection->isSelected(movies) && selection->isSelected(aurora) && selection->isSelected(projects));
+    arrow(movies);
+    assert(!selection->isSelected(aurora) && selection->isSelected(movies) && selection->isSelected(projects));
+    assert(!openItem->isEnabled() && selected->text().startsWith("2 selected"));
 
     items->setCurrentIndex(projects);
     QTest::keyClick(items,Qt::Key_Return);
@@ -1683,6 +1734,7 @@ static void checkTargets(Inventory devices) {
     pick(1,[&](QDialog *box,QPushButton *go){
         auto mounts=box->findChild<QTreeWidget*>("targetMounts");
         assert(mounts->topLevelItemCount()==2 && mounts->topLevelItem(1)->isDisabled());
+        checkBranchArrow(mounts,mounts->model()->index(0,0));
         go->click();
         assert(box->isVisible());
         mounts->topLevelItem(0)->setCheckState(0,Qt::Checked);
@@ -1692,8 +1744,13 @@ static void checkTargets(Inventory devices) {
         preview(*box);
         box->findChild<QCheckBox*>("targetExternal")->click();
         assert(!mounts->topLevelItem(1)->isDisabled());
-        mounts->topLevelItem(1)->child(0)->setCheckState(0,Qt::Checked);
-        mounts->topLevelItem(0)->setCheckState(0,Qt::Unchecked);
+        auto internal=mounts->topLevelItem(0),external=mounts->topLevelItem(1);
+        auto header=mounts->header();
+        QTest::mouseClick(header->viewport(),Qt::LeftButton,{},
+                          {header->sectionViewportPosition(2)+10,header->height()/2});
+        assert(mounts->topLevelItem(0)==external && internal->child(0)->checkState(0)==Qt::Checked);
+        external->child(0)->setCheckState(0,Qt::Checked);
+        internal->setCheckState(0,Qt::Unchecked);
         go->click();
     });
     ready();
@@ -2147,6 +2204,8 @@ static int checkPreference(int argc,char **argv) {
     w.show();
     assert(w.findChild<QAction*>(args.at(2))->isChecked());
     assert(theme::current()==preference.load().theme && w.palette().color(QPalette::Window)==colors.page);
+    if (args.contains("--expect-highlight"))
+        assert(preference.load().highlight==args.at(args.indexOf("--expect-highlight")+1).toUInt(nullptr,16));
     if (args.contains("--expect-theme"))
         assert(int(theme::current())==args.at(args.indexOf("--expect-theme")+1).toInt());
     if (args.contains("--settings")) {
@@ -2178,15 +2237,27 @@ static int checkPreference(int argc,char **argv) {
             assert(check("reducedMotion")->isChecked()==old.reducedMotion);
             assert(check("protectSleep")->isChecked()==old.protectSleep);
             assert(check("protectShutdown")->isChecked()==old.protectShutdown);
-            if (action=="theme" || action=="cancel") {
-                themes->button(int(Theme::Light))->click();
-                assert(theme::current()==Theme::Light && preference.load()==old);
+            if (action=="theme" || action=="skyline" || action=="cancel") {
+                auto choice=action=="skyline"?Theme::Skyline:Theme::Light;
+                themes->button(int(choice))->click();
+                assert(theme::current()==choice && preference.load()==old);
             }
             if (action=="race") {
                 auto other=old;
                 other.theme=Theme::Glacier;
                 assert(preference.save(old,other));
                 combo("landingTab")->setCurrentIndex(2);
+            }
+            else if (action=="developer") {
+                themes->button(int(Theme::Developer))->click();
+                QTimer::singleShot(0,d,[&]{
+                    auto highlight=d->findChild<QDialog*>("highlightDialog");
+                    assert(highlight && QApplication::activeModalWidget()==highlight);
+                    highlight->findChild<QButtonGroup*>("highlightPresets")->button(1)->click();
+                    highlight->findChild<QPushButton*>("highlightApply")->click();
+                });
+                d->findChild<QPushButton*>("customizeHighlight")->click();
+                assert(theme::developer() && preference.load()==old);
             }
             else if (action=="pyramid") indicator->setCurrentIndex(2);
             else if (action=="disk-stack") indicator->setCurrentIndex(3);
@@ -2203,17 +2274,19 @@ static int checkPreference(int argc,char **argv) {
                 combo("sizeUnits")->setCurrentIndex(1);
                 for (auto id:{"reducedMotion","hideFolders"}) check(id)->setChecked(true);
                 for (auto id:{"percentages","protectSleep","protectShutdown"}) check(id)->setChecked(false);
-            } else assert(action=="load" || action=="rank" || action=="theme");
+            } else assert(action=="load" || action=="rank" || action=="theme" || action=="skyline");
             if (action=="cancel" || action=="load" || action=="rank") d->reject();
             else d->findChild<QPushButton*>("saveSettings")->click();
         });
         w.findChild<QPushButton*>("settings")->click();
         assert(locks.sleep==-1 && locks.shutdown==-1);
         if (action=="cancel") assert(theme::current()==old.theme && preference.load()==old);
-        if (action=="theme") {
-            assert(theme::current()==Theme::Light);
-            assert(preference.load().theme==(old.remember && preference.writable()?Theme::Light:old.theme));
+        if (action=="theme" || action=="skyline") {
+            auto choice=action=="skyline"?Theme::Skyline:Theme::Light;
+            assert(theme::current()==choice);
+            assert(preference.load().theme==(old.remember && preference.writable()?choice:old.theme));
         }
+        if (action=="developer") assert(preference.load().highlight==0x3b82f6);
         if (action=="reset") assert(theme::current()==Theme::Dark && w.findChild<QAction*>("circular")->isChecked());
         if (action=="pyramid") assert(w.findChild<QAction*>("pyramid")->isChecked());
         if (action=="disk-stack") assert(w.findChild<QAction*>("disk-stack")->isChecked());
@@ -2369,9 +2442,11 @@ int main(int argc,char **argv) {
     testRanks(drives,preview);
     testFilters(drives,preview);
     testSizes(drives,preview);
+    testSorting();
     testTerminal(preview);
     testHelperPackages(preview);
     testChanges(drives,preview);
+    testDrives(drives,preview);
     testThemes(drives,preview);
     std::cerr<<"DiskLens scan and interface tests passed.\n";
 }

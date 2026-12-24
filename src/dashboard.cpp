@@ -1,5 +1,7 @@
 #include "dashboard.hpp"
+#include "column_table.hpp"
 #include "theme.hpp"
+#include "axi.hpp"
 #include <QBoxLayout>
 #include <QHeaderView>
 #include <QPainter>
@@ -26,7 +28,7 @@ QString deviceName(const Volume &v) {
 }
 }
 
-std::vector<DriveGroup> groupDrives(const Report &r) {
+std::vector<DriveGroup> groupDrives(const Report &r,const DriveScope *scope) {
     // A Btrfs UUID can link subvolumes reached via different member devices.
     std::map<Id,std::set<std::string>> devices;
     for (Id i=0;i<r.volumes.size();++i) {
@@ -43,6 +45,7 @@ std::vector<DriveGroup> groupDrives(const Report &r) {
     }
     std::vector<DriveGroup> groups;
     std::map<std::string,size_t> index;
+    std::set<Id> measured;
     for (Id i=0;i<r.volumes.size();++i) {
         const auto &mount=r.volumes[i];
         const auto &usage=r.perVolume[i];
@@ -64,15 +67,23 @@ std::vector<DriveGroup> groupDrives(const Report &r) {
             g.shared=names.size()>1;
         }
         auto &g=groups[it->second];
+        // Keep the pool name and card order stable even when its first
+        // mount is hidden. Count each represented filesystem exactly once.
+        if (scope && !scope->includes(i)) {
+            g.filtered=true;
+            continue;
+        }
         g.mounts.push_back(i);
         g.external|=mount.external;
         g.internal|=!mount.external;
-        if (usage.filesystem==none) g.partial=true;
-        if (usage.filesystem!=i) continue;
-        if (usage.capacity>UINT64_MAX-g.capacity || usage.used>usage.capacity) {g.partial=true;continue;}
-        g.capacity+=usage.capacity;
-        g.used+=usage.used;
+        if (usage.filesystem==none) {g.partial=true;continue;}
+        if (!measured.insert(owner).second) continue;
+        const auto &fs=r.perVolume[owner];
+        if (fs.capacity>UINT64_MAX-g.capacity || fs.used>fs.capacity) {g.partial=true;continue;}
+        g.capacity+=fs.capacity;
+        g.used+=fs.used;
     }
+    std::erase_if(groups,[](const DriveGroup &g){return g.mounts.empty();});
     return groups;
 }
 
@@ -104,7 +115,7 @@ public:
         subtitle+="  ·  "+number(g.mounts.size())+(g.mounts.size()==1?" mount":" mounts");
         ratio=g.capacity?double(g.used)/g.capacity:0;
         usage=g.capacity?percent(g.used,g.capacity):QString();
-        used=g.capacity?amount(g.used,format)+" used":"Capacity unavailable";
+        used=g.capacity?amount(g.used,format)+(g.filtered?" on disk":" used"):"Capacity unavailable";
         free=g.capacity?amount(g.capacity-g.used,format)+" free":QString();
         total=g.capacity?amount(g.capacity,format)+" total":QString();
         if (g.partial && g.capacity) used.prepend("Partial · ");
@@ -112,7 +123,8 @@ public:
         if (g.capacity)
             info+="  ·  "+free+"  ·  "+total+"  ·  "+usage;
         info+="\nWhole mounted filesystems. Each shared filesystem counts once.";
-        if (r.targeted) info+="\nThe summary above shows allocations in the selected target.";
+        if (g.filtered) info+="\nShared space can include hidden mounts. The summary shows live allocations on visible mounts.";
+        else if (r.targeted) info+="\nThe summary above shows allocations in the selected target.";
         if (g.partial) info+="\nSome filesystem measurements are unavailable.";
         setAccessibleName(info);
         setToolTip(info+"\nSelect to show or hide mounts and partitions.");
@@ -120,11 +132,19 @@ public:
     }
     void paintEvent(QPaintEvent *) override {
         const auto &accent=external?colors.snapshot:colors.drive;
+        const bool developer=theme::developer();
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        p.setBrush(underMouse()?colors.raised:colors.panel);
-        p.setPen(hasFocus()?colors.gold:isChecked()?accent:colors.border);
-        p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),11,11);
+        if (developer) {
+            const auto face=axi::control(p,rect(),underMouse()?colors.raised:colors.panel,
+                                         true,axi::lift(*this),isDown(),hasFocus());
+            if (isChecked()) p.fillRect(face.adjusted(3,3,-3,-face.height()+6),colors.accent);
+            p.translate(face.x()-2,face.y()-3);
+        } else {
+            p.setBrush(underMouse()?colors.raised:colors.panel);
+            p.setPen(hasFocus()?colors.gold:isChecked()?accent:colors.border);
+            p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),theme::radius(11),theme::radius(11));
+        }
         paintSymbol(p,Symbol::Disk,accent,13,18,22);
         const int end=width()-41;
         auto text=[&](const QString &s,int left,int right,int top,QColor ink,int size,
@@ -149,7 +169,7 @@ public:
             text(title,45,top-12,3,colors.ink,14,true);
             text(subtitle,45,bottom-12,22,accent,12);
             x=45;
-            y=44;
+            y=developer?42:44;
         } else {
             text(title,45,x-16,8,colors.ink,14,true);
             text(subtitle,45,x-16,29,accent,12);
@@ -165,11 +185,13 @@ public:
         if (!usage.isEmpty()) {
             p.setPen(Qt::NoPen);
             p.setBrush(theme::track());
-            p.drawRoundedRect(QRectF(x,y,end-x,6),3,3);
+            p.drawRoundedRect(QRectF(x,y,end-x,6),theme::radius(3),theme::radius(3));
             if (ratio>0) {
-                if (!external) p.setBrush(theme::brand({double(x),0},{double(end),0}));
+                if (developer) p.setBrush(colors.accent);
+                else if (theme::current()==Theme::Skyline && !external) p.setBrush(QColor("#004dc9"));
+                else if (!external) p.setBrush(theme::brand({double(x),0},{double(end),0}));
                 else p.setBrush(accent);
-                p.drawRoundedRect(QRectF(x,y,(end-x)*ratio,6),3,3);
+                p.drawRoundedRect(QRectF(x,y,(end-x)*ratio,6),theme::radius(3),theme::radius(3));
             }
         }
         p.translate(width()-21,29);
@@ -209,7 +231,7 @@ DriveDashboard::DriveDashboard() {
         });
     }
     more=pager(1,"Next drive");
-    details=new QTreeWidget;
+    details=new ColumnTable(4);
     details->setObjectName("driveMounts");
     details->setAccessibleName("Mounted filesystems and partitions");
     details->setHeaderLabels({"Partition / device","Filesystem","Mounted at","Encryption","Filesystem usage"});
@@ -235,10 +257,10 @@ void DriveDashboard::step(int delta) {
     expanded=-1;
     refresh();
 }
-void DriveDashboard::setReport(const Report *next,SizeFormat sizes,const std::string &open) {
+void DriveDashboard::setReport(const Report *next,SizeFormat sizes,const std::string &open,const DriveFilter &scope) {
     report=next;
     format=sizes;
-    groups=report?groupDrives(*report):std::vector<DriveGroup>{};
+    groups=report?groupDrives(*report,scope.get()):std::vector<DriveGroup>{};
     first=0;
     expanded=-1;
     for (int i=0;i<int(groups.size());++i)
@@ -296,7 +318,8 @@ void DriveDashboard::describe() {
     for (Id i:groups[expanded].mounts) {
         const auto &v=report->volumes[i];
         const QString encryption=v.hardware.encrypted?"dm-crypt":"Unknown";
-        new QTreeWidgetItem(details,{deviceName(v),formatName(v),display(v.path),encryption});
+        auto row=new ColumnItem(details,{deviceName(v),formatName(v),display(v.path),encryption});
+        row->setData(0,Qt::UserRole,i);
     }
     updateUsage();
     details->show();
@@ -309,20 +332,34 @@ void DriveDashboard::changeEvent(QEvent *event) {
 }
 
 void DriveDashboard::updateUsage() {
-    int index=0;
+    // A shared filesystem keeps the same representative after sorting.
+    std::map<Id,Id> firstVisible;
     for (Id i:groups[expanded].mounts) {
+        const auto fs=report->perVolume[i].filesystem;
+        if (fs!=none) firstVisible.emplace(fs,i);
+    }
+    for (int index=0;index<details->topLevelItemCount();++index) {
+        auto row=static_cast<ColumnItem*>(details->topLevelItem(index));
+        const Id i=row->data(0,Qt::UserRole).toUInt();
         const auto &m=report->perVolume[i];
-        auto row=details->topLevelItem(index++);
         const auto &v=report->volumes[i];
         row->setForeground(0,driveColor(v));
         if (v.hardware.encrypted) row->setForeground(3,colors.good);
         QString usage="Unavailable";
-        if (m.filesystem==i) usage=amount(m.used,format)+" / "+amount(m.capacity,format);
-        else if (m.filesystem!=none) usage="Shared with "+display(report->volumes[m.filesystem].path);
+        uint64_t used=unknownSize;
+        if (m.filesystem!=none) {
+            const Id first=firstVisible.at(m.filesystem);
+            const auto &fs=report->perVolume[m.filesystem];
+            if (first==i) used=fs.used;
+            usage=first==i?amount(fs.used,format)+" / "+amount(fs.capacity,format):
+                           "Shared with "+display(report->volumes[first].path);
+        }
+        row->measurement(4,used);
         row->setText(4,usage);
         const auto note=mountInfo(report->volumes[i])+"\n"+row->text(0)+"  ·  "+row->text(3)+"\n"+usage;
         for (int c=0;c<5;++c) row->setToolTip(c,note);
     }
+    details->applyOrder();
 }
 
 void DriveDashboard::fit(int windowHeight) {

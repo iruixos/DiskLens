@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "axi.hpp"
 #include "background.hpp"
 #include "wayland_repaints.hpp"
 #include "updates.hpp"
@@ -134,6 +135,23 @@ public:
 
 namespace {
 enum Page { Overview, DriveTree, AllItems, Map, Types, Changes, Scanning, Ready };
+class RooftopPanel final : public QFrame {
+    void paintEvent(QPaintEvent *event) override {
+        QFrame::paintEvent(event);
+        if (theme::current()!=Theme::Skyline) return;
+        static const QImage roof(QStringLiteral(":/skyline-rooftops.png"));
+        if (roof.isNull() || width()<3 || height()<3) return;
+        QPainter p(this);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        const auto room=rect().adjusted(1,1,-1,-1);
+        const double h=room.height();
+        const double view=std::min(h,room.width()*.61);
+        const double sourceH=std::clamp(view*roof.width()/room.width(),roof.height()*.79,double(roof.height()));
+        p.drawImage(QRectF(room.left(),room.top()+h-view,room.width(),view),roof,
+                    QRectF(0,roof.height()-sourceH,roof.width(),sourceH));
+    }
+};
+
 class StatusLabel final : public QLabel {
     void paintEvent(QPaintEvent *event) override {
         const auto rect=contentsRect();
@@ -155,22 +173,14 @@ class MountChoice final : public QComboBox {
         QComboBox::initStyleOption(option);
         const auto field=style()->subControlRect(QStyle::CC_ComboBox,option,QStyle::SC_ComboBoxEditField,this);
         const int available=field.width()-(option->currentIcon.isNull()?0:option->iconSize.width()+6)-4;
-        const auto shortName=currentIndex()==0?QStringLiteral("All mounts"):currentData().toString();
+        const auto shortName=currentIndex()==0?(currentData().isValid()?currentData().toString():QStringLiteral("All mounts")):
+            currentData().toString();
         if (!shortName.isEmpty() && option->fontMetrics.horizontalAdvance(option->currentText)>available)
             option->currentText=option->fontMetrics.elidedText(shortName,Qt::ElideMiddle,qMax(1,available));
     }
 };
 
 class ResultsView : public QTreeView {
-    void sortBySize(int column) {
-        auto sizes=static_cast<SizeModel*>(model());
-        const int old=sizes->sortColumn();
-        const bool reverse=sizes->isAscending();
-        sizes->sortBy(column);
-        if (old==sizes->sortColumn() && reverse==sizes->isAscending()) return;
-        if (selectionModel()->hasSelection()) scrollTo(currentIndex());
-        else scrollToTop();
-    }
 protected:
     void fitColumn(int column,int normal,int compact) {
         const int current=columnWidth(column);
@@ -182,7 +192,11 @@ public:
         setModel(sizes);
         header()->setSortIndicatorShown(false);
         header()->setSectionsClickable(true);
-        connect(header(),&QHeaderView::sectionClicked,this,&ResultsView::sortBySize);
+        connect(header(),&QHeaderView::sectionClicked,sizes,&SizeModel::sortBy);
+        connect(sizes,&QAbstractItemModel::layoutChanged,this,[this]{
+            if (selectionModel()->hasSelection()) scrollTo(currentIndex());
+            else scrollToTop();
+        });
     }
     QSet<Id> expandedNodes;
     void reset() override {
@@ -203,9 +217,24 @@ public:
         // Keep location actions on a visible row after closing a branch.
         connect(this,&QTreeView::collapsed,this,[this](const QModelIndex &folder){
             expandedNodes.remove(folder.internalId());
+            const bool follow=selectionMode()!=ExtendedSelection ||
+                    (singleSelection(this).isValid() && selectionModel()->isSelected(currentIndex()));
+            if (!follow) {
+                // Never leave hidden descendants in the subtotal or silently
+                // replace a group with the whole folder on collapse.
+                QItemSelection hidden;
+                for (const auto &range:selectionModel()->selection()) {
+                    for (auto p=range.parent();p.isValid();p=p.parent()) {
+                        if (p==folder) {hidden.append(range);break;}
+                    }
+                }
+                if (!hidden.isEmpty()) selectionModel()->select(hidden,QItemSelectionModel::Deselect);
+            }
             for (auto p=currentIndex().parent();p.isValid();p=p.parent()) {
                 if (p==folder) {
-                    setCurrentIndex(folder);
+                    if (!follow)
+                        selectionModel()->setCurrentIndex(folder,QItemSelectionModel::NoUpdate);
+                    else setCurrentIndex(folder);
                     break;
                 }
             }
@@ -216,8 +245,8 @@ public:
         if (!index.parent().isValid()) return;
         p->save();
         auto guide=colors.muted;
-        guide.setAlpha(95);
-        p->setPen(guide);
+        if (theme::developer()) p->setPen(QPen(axi::rule,axi::hairline));
+        else {guide.setAlpha(95);p->setPen(guide);}
         const int step=indentation(),mid=area.center().y();
         const int direction=isRightToLeft()?-1:1;
         const int arrow=(isRightToLeft()?area.left():area.right())-direction*(step/2);
@@ -230,9 +259,15 @@ public:
         p->restore();
     }
     void keyPressEvent(QKeyEvent *event) override {
+        if (selectionMode()==ExtendedSelection && event->key()==Qt::Key_Escape && selectionModel()->hasSelection()) {
+            clearSelection();
+            event->accept();
+            return;
+        }
         if (event->modifiers()==Qt::AltModifier && (event->key()==Qt::Key_1 || event->key()==Qt::Key_2)) {
             const auto by=event->key()==Qt::Key_1?SizeMetric::Allocated:SizeMetric::Apparent;
-            sortBySize(static_cast<SizeModel*>(model())->sizeColumn(by));
+            auto sizes=static_cast<SizeModel*>(model());
+            sizes->sortBy(sizes->sizeColumn(by));
             event->accept();
             return;
         }
@@ -250,9 +285,10 @@ class DriveView final : public ResultsView {
     void resizeEvent(QResizeEvent *event) override {
         ResultsView::resizeEvent(event);
         if (!header()->count()) return;
-        fitColumn(TreeModel::Drive,156,118);
-        fitColumn(TreeModel::Type,144,110);
-        fitColumn(TreeModel::Share,128,108);
+        // Leave room for the arrow with the wider fonts on the portable build.
+        fitColumn(TreeModel::Drive,156,130);
+        fitColumn(TreeModel::Type,144,124);
+        fitColumn(TreeModel::Share,128,116);
         fitColumn(TreeModel::Size,122,109);
         fitColumn(TreeModel::Apparent,122,109);
     }
@@ -261,6 +297,16 @@ class DriveView final : public ResultsView {
 class ItemsView final : public ResultsView {
     QMap<int,int> expandedLevels;
     int lastWidth=0, manualWidth=0;
+
+    void drawRow(QPainter *p,const QStyleOptionViewItem &opt,const QModelIndex &idx) const override {
+        QTreeView::drawRow(p,opt,idx);
+        // Accent marks keep disjoint selections visible even when the user
+        // chose a colour close to the alternating row background.
+        if (selectionModel()->isSelected(idx)) {
+            const int x=isRightToLeft()?viewport()->width()-4:0;
+            p->fillRect(x,opt.rect.top()+2,4,opt.rect.height()-4,colors.link);
+        }
+    }
 
     void fitName() {
         if (!header()->count()) return;
@@ -287,7 +333,7 @@ class ItemsView final : public ResultsView {
     void resizeEvent(QResizeEvent *event) override {
         ResultsView::resizeEvent(event);
         if (!header()->count()) return;
-        fitColumn(ItemModel::Drive,156,118);
+        fitColumn(ItemModel::Drive,156,130);
         fitColumn(ItemModel::Type,125,96);
         fitColumn(ItemModel::Size,122,109);
         fitColumn(ItemModel::Apparent,122,109);
@@ -295,6 +341,7 @@ class ItemsView final : public ResultsView {
     }
 public:
     ItemsView() {
+        setSelectionMode(ExtendedSelection);
         connect(this,&QTreeView::expanded,this,[this](const QModelIndex &i){trackBranch(i,1);});
         connect(this,&QTreeView::collapsed,this,[this](const QModelIndex &i){trackBranch(i,-1);});
     }
@@ -321,11 +368,11 @@ public:
             QRectF track(opt.rect.left()+8,opt.rect.center().y()-2,opt.rect.width()-80,5);
             p->setPen(Qt::NoPen);
             p->setBrush(theme::track());
-            p->drawRoundedRect(track,2,2);
+            p->drawRoundedRect(track,theme::radius(2),theme::radius(2));
             if (ratio.toDouble()>0) {
                 track.setWidth(qMax(2.,track.width()*ratio.toDouble()));
-                p->setBrush(item.palette.color(QPalette::Text));
-                p->drawRoundedRect(track,2,2);
+                p->setBrush(theme::developer()?colors.accent:item.palette.color(QPalette::Text));
+                p->drawRoundedRect(track,theme::radius(2),theme::radius(2));
             }
         }
         auto font=item.font;
@@ -361,17 +408,27 @@ public:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
+        if (theme::developer()) {
+            const int y=height()/2;
+            p.fillRect(0,y-13,46,26,hasFocus()?colors.ink:axi::outline);
+            p.fillRect(3,y-10,40,20,isChecked()?(isEnabled()?colors.accent:axi::faint):colors.raised);
+            p.fillRect(isChecked()?25:5,y-8,16,16,axi::outline);
+            p.setPen(!isEnabled()?colors.muted:underMouse()?colors.link:colors.ink);
+            p.drawText(rect().adjusted(53,0,0,0),Qt::AlignVCenter|Qt::AlignLeft,text());
+            return;
+        }
         if (!isEnabled()) p.setOpacity(.58);
         if (hasFocus()) {
             p.setPen(colors.warning);
-            p.drawRoundedRect(0,height()/2-12,41,24,12,12);
+            p.drawRoundedRect(0,height()/2-12,41,24,theme::radius(12),theme::radius(12));
         }
         p.setPen(isChecked()?colors.accent:colors.control);
         p.setBrush(isChecked()?colors.accent:colors.raised);
         int y=height()/2;
-        p.drawRoundedRect(2,y-10,37,20,10,10);
+        p.drawRoundedRect(2,y-10,37,20,theme::radius(10),theme::radius(10));
         p.setBrush(isChecked()?colors.page:colors.secondary);
-        p.drawEllipse(QPoint(isChecked()?29:12,y),7,7);
+        const auto x=isChecked()?29:12;
+        p.drawEllipse(QPoint(x,y),7,7);
         p.setPen(underMouse() && isEnabled()?colors.link:colors.ink);
         p.drawText(rect().adjusted(49,0,0,0),Qt::AlignVCenter|Qt::AlignLeft,text());
     }
@@ -379,7 +436,7 @@ public:
 }
 
 void configureApp() {
-    QApplication::setApplicationName("iruixos DiskLens");
+    QApplication::setApplicationName("disklens");
     QApplication::setApplicationVersion(version);
     QApplication::setOrganizationName("iruixos");
     QApplication::setDesktopFileName("disklens");
@@ -483,11 +540,12 @@ Window::Window(Preferences *preference,std::function<Inventory()> getVolumes, De
     :desktop(std::move(send)),preferences(preference),choices(preference?preference->load():Settings{}),
      activeScale(QApplication::arguments().contains("--system-scale")?100:choices.scale),
      setup(std::move(installer)),systemCall(std::move(request)),provider(std::move(getVolumes)) {
-    theme::apply(choices.theme);
+    axi::setReducedMotion(choices.reducedMotion);
+    theme::apply(choices.theme,choices.highlight);
     if (!systemCall) systemCall=[](const QDBusMessage &call){
         return QDBusConnection::systemBus().asyncCall(call,call.isInteractiveAuthorizationAllowed()?125000:3000);
     };
-    setWindowTitle(QApplication::applicationDisplayName()+"  ·  "+version);
+    setWindowTitle(QString("iruixos DiskLens  ·  ")+version);
     setObjectName("window");
     auto base=new QVBoxLayout(this);
     base->setContentsMargins(0,0,0,0);
@@ -518,12 +576,12 @@ Window::Window(Preferences *preference,std::function<Inventory()> getVolumes, De
     tabs->setDrawBase(false);
     tabs->setExpanding(false);
     tabs->setCursor(Qt::PointingHandCursor);
-    tabs->addTab(icon(Symbol::Layers,&Palette::link),"Overview");
-    tabs->addTab(icon(Symbol::Disk,&Palette::drive),"Drive tree");
-    tabs->addTab(icon(Symbol::Search,&Palette::folder),"All items");
-    tabs->addTab(icon(Symbol::Map,&Palette::snapshot),"Storage map");
-    tabs->addTab(icon(Symbol::Types,&Palette::link),"File types");
-    tabs->addTab(icon(Symbol::Changes,&Palette::good),"Changes");
+    tabs->addTab(navigationIcon(Symbol::Layers,&Palette::link),"Overview");
+    tabs->addTab(navigationIcon(Symbol::Disk,&Palette::drive),"Drive tree");
+    tabs->addTab(navigationIcon(Symbol::Search,&Palette::folder),"All items");
+    tabs->addTab(navigationIcon(Symbol::Map,&Palette::snapshot),"Storage map");
+    tabs->addTab(navigationIcon(Symbol::Types,&Palette::link),"File types");
+    tabs->addTab(navigationIcon(Symbol::Changes,&Palette::good),"Changes");
     for (int i=0;i<tabs->count();++i) {
         tabs->setTabToolTip(i,i==Changes?"What changed since your last scan?":tabs->tabText(i));
         tabs->setAccessibleTabName(i,tabs->tabText(i));
@@ -532,6 +590,10 @@ Window::Window(Preferences *preference,std::function<Inventory()> getVolumes, De
     tabs->setElideMode(Qt::ElideNone);
     nav->addWidget(tabs);
     nav->addStretch();
+    driveButton=button("Drives","driveFilter",Symbol::Filter,&Palette::drive);
+    driveButton->hide();
+    connect(driveButton,&QPushButton::clicked,this,&Window::chooseDrives);
+    nav->addWidget(driveButton);
     external=new Switch("external","Include external drives","Include mounted external drives in the next scan.");
     external->setAccessibleName("Include external drives");
     external->setFixedHeight(31);
@@ -714,6 +776,7 @@ Window::~Window() {
     if (closeNotice) closeNotice->reject();
     treeModel->setReport(nullptr);
     model->setReport(nullptr);
+    changeView->setReport(nullptr,nullptr);
 }
 
 void Window::closeEvent(QCloseEvent *event) {
@@ -778,6 +841,16 @@ void Window::resizeEvent(QResizeEvent *event) {
 }
 
 void Window::updateToolbar() {
+    const bool byMount=driveScope && driveScope->splitDrive;
+    const auto total=byMount?driveScope->position.size():driveCount;
+    const auto fraction=driveScope?QString("%1/%2").arg(byMount?driveScope->mounts.size():driveScope->visibleDrives)
+                                                   .arg(total):QString();
+    const auto compactDrives=driveScope?fraction:QStringLiteral("Drives");
+    driveButton->setText(driveScope?(byMount?"Mounts  ":"Drives  ")+fraction:compactDrives);
+    const bool narrowResults=!atHome && !driveButton->isHidden() && width()<960;
+    theme::tone(tabs,narrowResults?"compact":"");
+    theme::tone(scanButton,narrowResults?"compact":"");
+    scanButton->setMinimumWidth(narrowResults?98:118);
     nav->setSpacing(width()<1140?5:10);
     homeButton->setText(width()<1080?"":"Home");
     external->setText(atHome || width()>=1340?"Include external drives":
@@ -792,22 +865,26 @@ void Window::updateToolbar() {
     };
     auto icons=[&](bool compact) {
         if (compact==tabs->tabIcon(0).isNull()) return;
-        tabs->setTabIcon(0,compact?QIcon():icon(Symbol::Layers,&Palette::link));
-        tabs->setTabIcon(1,compact?QIcon():icon(Symbol::Disk,&Palette::drive));
-        tabs->setTabIcon(2,compact?QIcon():icon(Symbol::Search,&Palette::folder));
-        tabs->setTabIcon(3,compact?QIcon():icon(Symbol::Map,&Palette::snapshot));
-        tabs->setTabIcon(4,compact?QIcon():icon(Symbol::Types,&Palette::link));
-        tabs->setTabIcon(5,compact?QIcon():icon(Symbol::Changes,&Palette::good));
+        tabs->setTabIcon(0,compact?QIcon():navigationIcon(Symbol::Layers,&Palette::link));
+        tabs->setTabIcon(1,compact?QIcon():navigationIcon(Symbol::Disk,&Palette::drive));
+        tabs->setTabIcon(2,compact?QIcon():navigationIcon(Symbol::Search,&Palette::folder));
+        tabs->setTabIcon(3,compact?QIcon():navigationIcon(Symbol::Map,&Palette::snapshot));
+        tabs->setTabIcon(4,compact?QIcon():navigationIcon(Symbol::Types,&Palette::link));
+        tabs->setTabIcon(5,compact?QIcon():navigationIcon(Symbol::Changes,&Palette::good));
     };
     // Account for differences between desktop fonts and Qt styles.
     labels(!atHome && width()<920);
     icons(!atHome && width()<(external->isHidden()?1120:1240));
     if (!atHome) {
-        auto crowded=[&]{return nav->sizeHint().width()>width()-2*bodyMargin;};
+        auto crowded=[&]{nav->invalidate();return nav->sizeHint().width()>width()-2*bodyMargin;};
         if (crowded()) icons(true);
+        if (crowded()) driveButton->setText(compactDrives);
+        if (crowded()) external->setText("External");
         if (crowded()) targetButton->setText({});
         if (crowded()) homeButton->setText({});
         if (crowded()) labels(true);
+        if (crowded()) driveButton->setText(fraction);
+        if (crowded() && total>9) driveButton->setText({});
     }
     if (atHome) {
         const auto scope=active.target.all()?(external->isChecked()?
@@ -955,9 +1032,9 @@ void Window::showRanks(bool directoriesOnly) {
     const auto &r=*report;
     const bool history=rankScope->currentIndex()==1;
     const auto metric=rankMetric->currentIndex()==1?SizeMetric::Apparent:SizeMetric::Allocated;
-    const auto &scope=r.ranking(history,metric);
+    const auto &scope=visibleStats(r,driveScope).ranking(history,metric);
     const auto mode=DirectoryMode(directoryMode->currentIndex());
-    const bool limited=!r.totalsOnly() && r.indexedRanking(mode);
+    const bool limited=!r.totalsOnly() && (driveScope?driveScope->indexedRanking(mode):r.indexedRanking(mode));
     const auto explanation=directoryMode->currentData(Qt::ToolTipRole).toString();
     QStringList notes;
     QString compact;
@@ -1051,12 +1128,12 @@ QWidget *Window::driveTree() {
     treeModel=new TreeModel(tree);
     view->setSizeModel(treeModel);
     auto refresh=[this,note]{
-        QString text="Click a size column to sort. Nested snapshots stay separate.";
+        QString text="Click a heading to sort within each folder. Nested snapshots stay separate.";
         if (report && report->legacySizes) text="Update the admin helper and rescan to compare apparent sizes.";
         else if (!tree->isColumnHidden(TreeModel::Share))
             text=treeModel->sortMetric()==SizeMetric::Allocated?
-                "Parent shares use allocated size. Click either size column to sort.":
-                "Parent shares use apparent size. Click either size column to sort.";
+                "Parent shares use allocated size. Click any heading to sort.":
+                "Parent shares use apparent size. Click any heading to sort.";
         note->setText(text);
         note->setToolTip(text+"\nFolders include subfolders. Nested snapshots stay separate.");
     };
@@ -1079,7 +1156,8 @@ QWidget *Window::driveTree() {
 }
 
 bool Window::canOpen(Id id) const {
-    return report && id!=none && id<report->items.size()+report->volumes.size();
+    return report && id!=none && id<report->items.size()+report->volumes.size() &&
+        (!driveScope || driveScope->contains(*report,id));
 }
 QString Window::locationAction(Id id) const {
     if (!canOpen(id)) return "Open location";
@@ -1126,6 +1204,68 @@ void Window::locationMenu(Id id,QPoint pos) {
     }
 }
 
+QWidget *Window::itemTotalBar() {
+    auto bar=new QFrame;
+    bar->setObjectName("itemTotals");
+    auto layout=new QHBoxLayout(bar);
+    layout->setContentsMargins(12,4,8,4);
+    layout->setSpacing(8);
+    auto field=[&](const char *name) {
+        auto value=new StatusLabel;
+        value->setObjectName(name);
+        value->setTextFormat(Qt::PlainText);
+        value->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        layout->addWidget(value,1);
+        return value;
+    };
+    resultTotal=field("resultTotal");
+    auto divider=new QFrame;
+    divider->setObjectName("totalsDivider");
+    divider->setFixedSize(1,22);
+    layout->addWidget(divider);
+    selectionTotal=field("selectionTotal");
+    clearSelection=new QPushButton("Clear");
+    clearSelection->setObjectName("clearSelection");
+    clearSelection->setAccessibleName("Clear selection");
+    clearSelection->setToolTip("Clear selection  ·  Esc");
+    layout->addWidget(clearSelection);
+    connect(clearSelection,&QPushButton::clicked,items,[this]{
+        items->clearSelection();
+        items->setFocus(Qt::TabFocusReason);
+    });
+    connect(items->selectionModel(),&QItemSelectionModel::selectionChanged,this,&Window::refreshItemTotals);
+    connect(model,&QAbstractItemModel::modelReset,this,[this,bar]{
+        totalsPending=false;
+        bar->setVisible(report && !report->totalsOnly());
+        refreshItemTotals();
+    });
+    bar->hide();
+    return bar;
+}
+
+void Window::refreshItemTotals() {
+    auto fill=[&](QLabel *label,const QString &text,const QString &tip,const QString &shortText={}) {
+        label->setProperty("compactText",shortText);
+        label->setText(text);
+        label->setAccessibleDescription(tip);
+        label->setToolTip(tip);
+    };
+    auto displayTotal=[&](QLabel *label,const ItemTotals &total,bool selection) {
+        fill(label,total.summary(choices.sizes,selection),total.details(selection),
+             total.summary(choices.sizes,selection,true));
+    };
+    const bool available=report && !report->totalsOnly() && !totalsPending;
+    if (available) displayTotal(resultTotal,model->totals(),false);
+    else if (report && totalsPending) fill(resultTotal,"Results pending","The previous list stays visible during a search.");
+    else fill(resultTotal,{},{});
+    selectedItems=available?model->selectedTotals(items->selectionModel()->selection()):ItemTotals{};
+    clearSelection->setEnabled(selectedItems.count()!=0);
+    if (selectedItems.count()) displayTotal(selectionTotal,selectedItems,true);
+    else fill(selectionTotal,"Ctrl or Shift to select multiple rows",
+              "Ctrl-click to add or remove a row. Shift-click to select a range. Esc clears the selection.");
+    theme::tone(selectionTotal,selectedItems.count()?"active":"");
+}
+
 QWidget *Window::itemActions(QTreeView *view) {
     const bool driveView=view==tree;
     auto result=new QWidget;
@@ -1140,7 +1280,7 @@ QWidget *Window::itemActions(QTreeView *view) {
         limited->hide();
         bar->addWidget(limited);
         connect(model,&QAbstractItemModel::modelReset,this,[this,limited]{
-            limited->setVisible(report && report->condensed() && !report->totalsOnly());
+            limited->setVisible(condensedView() && !report->totalsOnly());
         });
     }
     auto path=label({},"subtle");
@@ -1164,16 +1304,24 @@ QWidget *Window::itemActions(QTreeView *view) {
         if (usable) {
             if (id<report->items.size()) text=display(report->path(id));
             else text=display(report->scanRoot(id-report->items.size()));
-        } else if (id!=none && report) {
+        } else if (id!=none && report && id>=report->items.size()+report->volumes.size() &&
+                   id<report->items.size()+report->volumes.size()+report->excluded.size()) {
             const auto &excluded=report->excluded[id-report->items.size()-report->volumes.size()];
             text=display(excluded.mount.path)+"  ·  "+display(excluded.reason);
         } else if (!report) text="Start a scan to browse this view.";
         else if (report->totalsOnly()) text="Stopped before the item list was ready. Rescan to browse individual items.";
+        else if (!driveView && selectedItems.count()>1) {
+            text=selectedItems.breakdown();
+            if (selectedItems.duplicates) text+="  ·  Duplicate paths add no extra bytes.";
+            else if (selectedItems.covered) text+="  ·  Nested rows count once.";
+            else if (selectedItems.folders) text+="  ·  Folders include their contents.";
+            else text+="  ·  Esc clears the selection.";
+        }
         else if (!driveView && !model->rowCount()) text="No matches. Check filters or scan details.";
         else if (!driveView && report->legacySizes) text="Update the admin helper and rescan to compare apparent sizes.";
-        else if (report->condensed()) text="Condensed list. Sizes include unlisted entries.";
+        else if (condensedView()) text="Condensed list. Sizes include unlisted entries.";
         else if (driveView) text="Expand a mount or folder to see its contents.";
-        else if (advanced.active()) text="Select a match to see its path. Click either size column to sort.";
+        else if (advanced.active()) text="Select a match to see its path. Click any heading to sort.";
         else if (itemFilter().category.active()) text="Files in this category. Choose All types to clear the category filter.";
         else if (kind->currentIndex()==ItemModel::Files) text="Files from all folders in the selected drives.";
         else if (!search->text().isEmpty()) text="Expand matching folders to browse their contents.";
@@ -1182,9 +1330,7 @@ QWidget *Window::itemActions(QTreeView *view) {
         path->setToolTip(text);
     };
     updateActions(none);
-    auto active=[node,view]{
-        return view->selectionModel()->hasSelection()?node(view->currentIndex()):none;
-    };
+    auto active=[node,view]{return node(singleSelection(view));};
     connect(view->selectionModel(),&QItemSelectionModel::currentChanged,this,[=]{updateActions(active());});
     connect(view->selectionModel(),&QItemSelectionModel::selectionChanged,this,[=]{updateActions(active());});
     connect(view->model(),&QAbstractItemModel::modelReset,this,[=]{updateActions(none);});
@@ -1194,6 +1340,7 @@ QWidget *Window::itemActions(QTreeView *view) {
     connect(view,&QWidget::customContextMenuRequested,this,[this,view,node](QPoint pos){
         auto index=view->indexAt(pos);
         if (!index.isValid()) return;
+        if (view->selectionModel()->isSelected(index) && !singleSelection(view).isValid()) return;
         view->setCurrentIndex(index);
         locationMenu(node(index),view->viewport()->mapToGlobal(pos));
     });
@@ -1286,6 +1433,7 @@ QWidget *Window::allItems() {
         items->scrollToTop();
     });
     layout->addWidget(items,1);
+    layout->addWidget(itemTotalBar());
     layout->addWidget(itemActions(items));
     connect(model,&QAbstractItemModel::modelReset,this,[this,collapse]{
         const auto [type,category,criteria]=itemFilter();
@@ -1297,10 +1445,11 @@ QWidget *Window::allItems() {
         collapse->setEnabled(!flat && model->rowCount()>0);
         uint64_t count=model->rowCount();
         if (!searching && !category.active() && report && model->rowCount()>0) {
-            const int mount=volume->currentIndex()-1;
-            const Totals &totals=mount<0?report->total:report->perVolume[mount];
+            const int mount=selectedMount();
+            const Totals &totals=mount<0?(driveScope?driveScope->summary.counts:report->total):report->perVolume[mount];
             auto files=totals.files,dirs=totals.dirs;
             for (size_t i=0;i<report->perVolume.size();++i) {
+                if (driveScope && !driveScope->includes(i)) continue;
                 if (mount>=0 && int(i)!=mount) continue;
                 files-=report->perVolume[i].hiddenFiles;
                 dirs-=report->perVolume[i].hiddenDirs;
@@ -1308,7 +1457,7 @@ QWidget *Window::allItems() {
             count=type==ItemModel::Files?files:type==ItemModel::Directories?dirs:files+dirs;
         }
         matches->setText(number(count)+(searching?(count==1?" result":" results"):(count==1?" item":" items")));
-        matches->setToolTip(report && report->condensed()?"Search and browsing cover retained rows only. See Scan details."
+        matches->setToolTip(condensedView()?"Search and browsing cover retained rows only. See Scan details."
                             :category.active()?"Matching files, with hard links counted once."
                             :flat?"Each matching item is listed separately."
                             :searching?"Matches inside a matching folder are grouped under it."
@@ -1318,7 +1467,11 @@ QWidget *Window::allItems() {
     connect(search,&QLineEdit::textChanged,this,[this]{
         cancelSearch();
         if (search->text().isEmpty()) filter();
-        else debounce.start(220);
+        else {
+            debounce.start(220);
+            totalsPending=true;
+            refreshItemTotals();
+        }
     });
     connect(&debounce,&QTimer::timeout,this,&Window::filter);
     connect(kind,&QComboBox::currentIndexChanged,this,[this](int index){
@@ -1429,15 +1582,19 @@ void Window::applySettings() {
     QSignalBlocker block(rankLimit);
     rankLimit->setCurrentIndex(std::find(Settings::limits.begin(),Settings::limits.end(),choices.rankCount)
                                -Settings::limits.begin());
+    if (!choices.percentages && treeModel->sortColumn()==TreeModel::Share)
+        treeModel->sort(treeModel->sizeColumn(treeModel->sortMetric()),
+                        treeModel->isAscending()?Qt::AscendingOrder:Qt::DescendingOrder);
     tree->setColumnHidden(TreeModel::Share,!choices.percentages);
     treeModel->format=model->format=summary->format=choices.sizes;
+    refreshItemTotals();
     dashboard->setFormat(choices.sizes);
     storageMap->setFormat(choices.sizes);
     typeView->setFormat(choices.sizes);
     changeView->setFormat(choices.sizes);
     tree->viewport()->update();
     items->viewport()->update();
-    if (report) summary->set(report->summary());
+    if (report) summary->set(driveScope?driveScope->summary:report->summary());
     updateOptions();
 }
 
@@ -1453,7 +1610,7 @@ void Window::setProfileEnabled(bool enabled) {
 }
 
 QWidget *Window::readyPage() {
-    auto panel=new QFrame;
+    auto panel=new RooftopPanel;
     panel->setObjectName("card");
     // Keep scan controls centred when an update appears or disappears.
     auto grid=new QGridLayout(panel);
@@ -1514,6 +1671,7 @@ void Window::setReady(bool ready) {
     // Use the same controls on the start screen and in the results toolbar.
     // Moving a control never changes its selection or emits a toggle.
     atHome=ready;
+    if (ready) driveButton->hide();
     auto moveControl=[ready](QWidget *control,QHBoxLayout *setup,QHBoxLayout *results){
         (ready?results:setup)->removeWidget(control);
         (ready?setup:results)->addWidget(control);
@@ -1757,7 +1915,7 @@ void Window::restoreTarget() {
 
 void Window::showScope(const Selection &choice) {
     const bool all=choice.target.all();
-    summary->setTargeted(!all);
+    summary->setTargeted(!all || (driveScope && driveScope->splitDrive));
     external->setVisible(all);
     scopeLabel->setVisible(!atHome && !all);
     scopeLabel->setText(all?QString():scopeName(choice));
@@ -1781,7 +1939,7 @@ void Window::requestAdmin() {
     authorizing=true;
     setProfileEnabled(false);
     ++helperQuery;
-    for (auto b:{adminButton,scanButton,detailsButton,targetButton,homeButton,backButton}) b->setEnabled(false);
+    for (auto b:{adminButton,scanButton,detailsButton,targetButton,homeButton,backButton,driveButton}) b->setEnabled(false);
     external->setEnabled(false);
     snapshots->setEnabled(false);
     if (!setup.allowsScope) return authorizeAdmin(payload);
@@ -1856,6 +2014,12 @@ void Window::authorizeAdmin(const QByteArray &payload) {
 
 ItemRows Window::clearReport() {
     cancelSearch();
+    driveScope.reset();
+    driveCount=0;
+    driveButton->hide();
+    driveButton->setText("Drives");
+    driveButton->setToolTip({});
+    driveButton->setAccessibleName({});
     QToolTip::hideText();
     auto previous=std::move(report); // keep raw model data alive through both resets
     QSignalBlocker blockQuery(search),blockVolume(volume),blockKind(kind);
@@ -1898,6 +2062,7 @@ ItemRows Window::clearReport() {
 }
 
 void Window::rememberView(Navigation &view,bool sameReport) {
+    view.driveScope=driveScope;
     view.remember(*report,tree,static_cast<ResultsView*>(tree)->expandedNodes,
                   items,static_cast<ResultsView*>(items)->expandedNodes,sameReport,
                   storageMap->parentId(),storageMap->currentId());
@@ -1908,13 +2073,15 @@ void Window::rememberView(Navigation &view,bool sameReport) {
     view.query=search->text();
     view.filter=itemFilter();
     view.ascending=model->isAscending();
+    view.all.sortColumn=model->chosenColumn();
+    view.drives.sortColumn=treeModel->chosenColumn();
     view.itemMetric=model->sortMetric();
     view.treeMetric=treeModel->sortMetric();
     view.treeAscending=treeModel->isAscending();
     view.rankMetric=rankMetric->currentIndex()==1?SizeMetric::Apparent:SizeMetric::Allocated;
     view.history=rankScope->currentIndex()==1;
     view.directoryMode=DirectoryMode(directoryMode->currentIndex());
-    const auto mount=volume->currentIndex()-1;
+    const auto mount=selectedMount();
     if (sameReport) view.volume=mount;
     else if (mount>=0) view.mount=report->volumes.at(mount);
 }
@@ -1987,6 +2154,7 @@ void Window::startScan(QDBusUnixFileDescriptor feed,QDBusUnixFileDescriptor cont
     }
     administrator=feed.isValid();
     if (atHome) setReady(false);
+    driveButton->hide();
     // Avoid exposing the full target path in a second label or tooltip
     // while the live folder is hidden. Restore the exact scope on results.
     const bool all=pendingTarget.target.all();
@@ -2159,39 +2327,47 @@ void Window::finish(std::shared_ptr<Report> result, unsigned unidentified, QStri
 
 void Window::displayReport(Navigation &navigation) {
     const auto &r=*report;
-    dashboard->setReport(&r,choices.sizes,navigation.expandedDrive);
+    driveScope=navigation.driveScope;
+    driveCount=driveScope?driveScope->drives:groupDrives(r).size();
+    const auto &stats=visibleStats(r,driveScope);
+    dashboard->setReport(&r,choices.sizes,navigation.expandedDrive,driveScope);
     const auto folder=navigation.mapFolder?navigation.mapFolder->id:none;
     const bool restoreMap=navigation.saved && !navigation.mapOverview && (!navigation.mapFolder || folder!=none);
     storageMap->setReport(&r,choices.sizes,restoreMap,
-        navigation.mapHistory,folder,navigation.mapSelection?navigation.mapSelection->id:none);
-    typeView->setReport(&r,choices.sizes,navigation.fileSelection);
-    changeView->setReport(&r,comparison.get(),navigation.changes);
+        navigation.mapHistory,folder,navigation.mapSelection?navigation.mapSelection->id:none,driveScope);
+    typeView->setReport(&r,choices.sizes,navigation.fileSelection,driveScope);
+    changeView->setReport(&r,comparison.get(),navigation.changes,driveScope);
     {
         QSignalBlocker block(rankScope),blockMode(directoryMode),blockMetric(rankMetric);
         rankMetric->setEnabled(r.canCompare());
         rankMetric->setCurrentIndex(r.canCompare() && navigation.rankMetric==SizeMetric::Apparent?1:0);
         directoryMode->setCurrentIndex(int(navigation.directoryMode));
-        directoryMode->setEnabled(!r.totalsOnly() && (!r.live.dirs.empty() || !r.history.dirs.empty()));
-        rankScope->setCurrentIndex(navigation.history && !r.history.dirs.empty()?1:0);
-        rankScope->setVisible(!r.history.dirs.empty());
+        directoryMode->setEnabled(!r.totalsOnly() && (!stats.live.dirs.empty() || !stats.history.dirs.empty()));
+        rankScope->setCurrentIndex(navigation.history && !stats.history.dirs.empty()?1:0);
+        rankScope->setVisible(!stats.history.dirs.empty());
     }
     showRanks();
 
     QSignalBlocker lock(volume), names(search), types(kind);
     volume->clear();
-    volume->addItem("All drives and mounts");
+    if (driveScope) volume->addItem("All visible mounts","Visible mounts");
+    else volume->addItem("All drives and mounts");
     for (size_t i=0;i<r.volumes.size();++i) {
+        if (driveScope && !driveScope->includes(i)) continue;
         auto &m=r.volumes[i];
         const auto text=driveMount(m)+"  ·  "+formatName(m);
         volume->addItem(icon(Symbol::Disk,driveTint(m)),text,driveMount(m));
+        volume->setItemData(volume->count()-1,int(i),Qt::UserRole+1);
         volume->setItemData(volume->count()-1,mountInfo(m),Qt::ToolTipRole);
         if (r.perVolume[i].alias) volume->setItemText(volume->count()-1,text+"  ·  Already counted");
     }
     search->setText(navigation.query);
     setItemFilter(navigation.filter);
-    volume->setCurrentIndex(navigation.volume+1);
-    model->setReport(report.get(),std::move(navigation.rows),navigation.ascending,navigation.itemMetric);
-    treeModel->setReport(report.get(),navigation.treeMetric,navigation.treeAscending);
+    volume->setCurrentIndex(navigation.volume<0?0:qMax(0,volume->findData(navigation.volume,Qt::UserRole+1)));
+    model->setReport(report.get(),std::move(navigation.rows),navigation.ascending,navigation.itemMetric,navigation.all.sortColumn);
+    const auto sort=navigation.drives.sortColumn;
+    treeModel->setReport(report.get(),navigation.treeMetric,navigation.treeAscending,driveScope,
+        !choices.percentages && sort==TreeModel::Share?treeModel->sizeColumn(navigation.treeMetric):sort);
     resetControls();
     if (!navigation.saved && r.volumes.size()==1) tree->expand(treeModel->index(0,0));
     navigation.restore(tree,items);
@@ -2210,6 +2386,16 @@ void Window::resetControls() {
     snapshots->setEnabled(true);
     external->setEnabled(true);
     detailsButton->setEnabled(report && !atHome);
+    driveButton->setEnabled(true);
+    const auto mounts=report?report->volumes.size():0;
+    driveButton->setVisible(!atHome && mounts>1 && !report->totalsOnly());
+    theme::tone(driveButton,driveScope?"filtered":"");
+    const auto visible=driveScope?driveScope->visibleDrives:driveCount;
+    const auto shownMounts=driveScope?driveScope->mounts.size():mounts;
+    const auto visibility=(driveCount==1?QString("1 drive"):QString("%1 of %2 drives").arg(visible).arg(driveCount))+
+        QString("  ·  %1 of %2 mounts visible").arg(shownMounts).arg(mounts);
+    driveButton->setAccessibleName("Filter drives and mounts in results · "+visibility);
+    driveButton->setToolTip(visibility+"\nChoose which drives and mounts appear in all results tabs.");
     search->setEnabled(bool(report));
     filterButton->setEnabled(report && !report->totalsOnly());
     kind->setEnabled(bool(report));
@@ -2219,9 +2405,16 @@ void Window::resetControls() {
         [](const Volume &m){return m.fs=="btrfs";});
     snapshots->setVisible(atHome || !report || btrfs || snapshots->isChecked());
     if (report) {
-        summary->set(report->summary());
-        status->setText(resultStatus);
-        status->setToolTip(resultStatus);
+        summary->set(driveScope?driveScope->summary:report->summary());
+        auto shown=resultStatus;
+        if (driveScope) {
+            shown=(administrator?"Admin scan  ·  ":"")+visibility;
+            if (report->stopped) shown+="  ·  Stopped";
+            else if (driveScope->partial || unknown) shown+="  ·  Partial results";
+            if (driveScope->condensed) shown+="  ·  Condensed list";
+        }
+        status->setText(shown);
+        status->setToolTip(driveScope?shown+"\nFull scan  ·  "+resultStatus:resultStatus);
         theme::tone(status,resultTone);
         brand->setAdminBadge(administrator?(error.isEmpty()?"Admin results":"Admin scan failed"):"");
     }
@@ -2258,7 +2451,7 @@ void Window::setItemFilter(ItemFilter filter) {
     if (kind->count()>extra) kind->removeItem(extra);
     itemCategory=filter.category;
     if (itemCategory.active()) {
-        const auto label=typeName(itemCategory.type)+(itemCategory.history?" · Snapshots":" · Live");
+        const auto label=itemCategory.label();
         kind->setMinimumWidth(kind->fontMetrics().horizontalAdvance(label)+64);
         kind->addItem(label);
         kind->setCurrentIndex(extra);
@@ -2268,24 +2461,32 @@ void Window::setItemFilter(ItemFilter filter) {
     }
 }
 
+int Window::selectedMount() const {
+    return volume->currentIndex()<=0?-1:volume->currentData(Qt::UserRole+1).toInt();
+}
 void Window::filter() {
+    filterItems({});
+}
+void Window::filterItems(std::shared_ptr<Navigation> restore) {
     cancelSearch();
     if (!report) return;
     const auto name=search->text();
     const auto type=itemFilter();
-    const int mount=volume->currentIndex()-1;
+    const int mount=selectedMount();
     if (name.isEmpty() && report->items.size()<8192) {
         model->filter(name,type,mount);
         items->scrollToTop();
         return;
     }
     matches->setText("Searching…");
+    totalsPending=true;
+    refreshItemTotals();
     searchWorker=std::jthread([this,source=std::shared_ptr<const Report>(report),ticket=searchGeneration,
-                               name,type,mount](std::stop_token stop){
+                               name,type,mount,scope=driveScope,restore](std::stop_token stop){
         lowerWorkerPriority();
         ItemRows filtered;
         try {
-            filtered=ItemModel::collect(*source,name,type,mount,stop);
+            filtered=ItemModel::collect(*source,name,type,mount,stop,scope);
         } catch (const std::bad_alloc &) {
             QMetaObject::invokeMethod(this,[this,ticket]{
                 if (ticket==searchGeneration) matches->setText("Search out of memory");
@@ -2293,15 +2494,16 @@ void Window::filter() {
             return;
         }
         if (stop.stop_requested()) return;
-        QMetaObject::invokeMethod(this,[this,ticket,filtered=std::move(filtered)]() mutable {
+        QMetaObject::invokeMethod(this,[this,ticket,restore,filtered=std::move(filtered)]() mutable {
             if (ticket!=searchGeneration) return;
             model->apply(std::move(filtered));
-            items->scrollToTop();
+            if (restore) restore->restoreItems(items);
+            else items->scrollToTop();
         },Qt::QueuedConnection);
     });
 }
 void Window::showItem(Id id) {
-    if (!report || id==none) return;
+    if (!canOpen(id)) return;
     auto item=treeModel->forNode(id);
     tabs->setCurrentIndex(DriveTree);
     QVector<QModelIndex> ancestors;
@@ -2321,11 +2523,12 @@ void Window::showDetails() {
     auto layout=new QVBoxLayout(&dialog);
     layout->setContentsMargins(20,20,20,20);
     layout->setSpacing(14);
-    auto title=label(status->text(),"heading");
+    auto title=label(driveScope?"Full scan  ·  "+resultStatus:status->text(),"heading");
     title->setWordWrap(true);
     layout->addWidget(title);
     const auto &r=*report;
     QString text=error.isEmpty()?QString():error+"\n\n";
+    if (driveScope) text+="These details cover all scanned drives and mounts, including those hidden in the results.\n\n";
     if (administrator) text+="Administrator scan  ·  Read-only. Rescans request authorization. Turn off Admin mode to clear these results.\n";
     else {
         text+="Standard scan  ·  Read-only.";

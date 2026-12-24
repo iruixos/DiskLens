@@ -309,16 +309,20 @@ void checkSettings(Inventory drives,void (*preview)(QWidget &)) {
     assert(ranks->count()==3 && ranks->tabText(2)=="Top 20");
     settings(window,[&](QDialog *dialog){
         auto list=dialog->findChild<QListWidget*>("settingsSections");
-        assert(list->count()==7 && list->currentRow()==0);
+        assert(list->count()==8 && list->currentRow()==0);
+        auto browse=dialog->findChild<QPushButton*>("browseThemes");
+        assert(browse && browse->isVisible());
+        browse->click();
+        assert(list->currentRow()==1 && dialog->focusWidget()==dialog->findChild<QWidget*>("theme0"));
         auto checked=[&] {
             auto check=dialog->findChild<QPushButton*>("refreshHelper");
             assert(QTest::qWaitFor([&]{return check->isEnabled();}));
         };
-        for (int page=0;page<7;++page) {
+        for (int page=0;page<8;++page) {
             list->setCurrentRow(page);
-            if (page==6) checked();
+            if (page==7) checked();
             QApplication::processEvents();
-            assert(list->item(page)->text()==QStringList({"Appearance","Scanning","Dashboard",
+            assert(list->item(page)->text()==QStringList({"Appearance","Themes","Scanning","Dashboard",
                                                          "Display","Power","Privacy","About"}).at(page));
             for (auto area:dialog->findChildren<QScrollArea*>())
                 if (area->isVisible()) assert(!area->horizontalScrollBar()->maximum());
@@ -363,7 +367,7 @@ void checkSettings(Inventory drives,void (*preview)(QWidget &)) {
             assert(install->isVisible() && install->text()=="Update admin helper…");
             assert(dialog->findChild<QLabel*>("helperVersion")->text().contains(prior));
         }
-        list->setCurrentRow(1);
+        list->setCurrentRow(2);
         dialog->findChild<QPushButton*>("helperSetup")->click();
         checked();
         assert(install->isVisible() && install->text()=="Update admin helper…");
@@ -396,12 +400,20 @@ void checkSettings(Inventory drives,void (*preview)(QWidget &)) {
         QTimer::singleShot(0,dialog,[&]{
             auto view=dialog->findChild<QDialog*>("licencesDialog");
             auto notices=view->findChild<QComboBox*>();
-            assert(notices->count()==11 && notices->currentText().contains("DiskLens and admin helper"));
+            assert(notices->count()==12 && notices->currentText().contains("DiskLens and admin helper"));
             auto body=view->findChild<QPlainTextEdit*>();
             assert(body && body->isReadOnly() && body->toPlainText().contains("MIT License"));
             assert(notices->findData(":/runtime/mimalloc-LICENSE")>=0);
+            notices->setCurrentIndex(notices->findData(":/licenses/Axi.txt"));
+            assert(body->toPlainText().contains("darkharasho/axi-design") &&
+                   body->toPlainText().contains("Lucide") && body->toPlainText().contains("MIT License"));
             notices->setCurrentIndex(1);
             assert(body->toPlainText().contains("LGPLv3"));
+            if (QString::fromLatin1(version).contains("beta"))
+                assert(body->toPlainText().contains("/releases/tag/beta-") &&
+                       !body->toPlainText().contains("/releases/tag/release-"));
+            if (QString::fromLatin1(version)=="1.1.0rc1" && packageRevision>1)
+                assert(body->toPlainText().contains(QString("/releases/tag/release-1.1.0-rc1-r%1").arg(packageRevision)));
             assert(body->toPlainText().contains(QString("DiskLens-%1-third-party-sources.tar").arg(version)));
             preview(*view);
             for (int i=0;i<notices->count();++i) {
@@ -442,7 +454,7 @@ void checkSettings(Inventory drives,void (*preview)(QWidget &)) {
     }
     settings(window,[&](QDialog *dialog){
         auto list=dialog->findChild<QListWidget*>("settingsSections");
-        list->setCurrentRow(1);
+        list->setCurrentRow(2);
         auto tabs=dialog->findChild<QTabBar*>("profileTabs");
         tabs->setCurrentIndex(ScanProfile::Custom);
         dialog->findChild<QSlider*>("profileNice")->setValue(18);
@@ -459,7 +471,7 @@ void checkSettings(Inventory drives,void (*preview)(QWidget &)) {
         dialog->findChild<QComboBox*>("precision")->setCurrentIndex(3);
         for (auto id:{"percentages","reducedMotion","hideFolders","protectSleep"})
             dialog->findChild<QCheckBox*>(id)->click();
-        list->setCurrentRow(4);
+        list->setCurrentRow(5);
         assert(dialog->findChild<QLabel*>("powerWarning")->isVisible());
         auto storage=dialog->findChild<QCheckBox*>("rememberSettings");
         storage->click();

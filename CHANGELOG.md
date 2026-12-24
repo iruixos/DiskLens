@@ -1,5 +1,143 @@
 # DiskLens release notes
 
+## 1.1.0
+
+**See what changed and where your space went.** Rescan the same target, then open **Changes → Summary** to see which folders grew, which files appeared or disappeared and how usage changed by drive and file type.
+
+- **Drives and mounts.** Show or hide individual drives and mounts across all six results tabs without rescanning. Choose **Show all** to bring them back.
+- **File types.** Right-click a category row or chart segment and choose **Show files** to see its files in **All items**. You can also right-click a File age range.
+- **File age and selection totals.** Explore files by last modification time. In **All items**, Ctrl-click or Shift-click rows to see their combined allocated and apparent sizes. Selecting both a folder and a child counts the child once.
+- **Faster browsing.** Sort by column headings, search large reports and compare scans while continuing to use the interface. Selected folders keep their expand and collapse arrows in **Drive tree** and **All items**. Both scan times remain visible in compact comparison views.
+- **Appearance.** Choose from 13 themes, including Skyline and the Axi-inspired Developer theme. Saved highlight colours carry over.
+- **AppImage updates.** Follow download progress in the footer, browse signed versions and return from a preview to stable. Scheduled checks retry temporary connection failures. Preview checks report incomplete verification and reject conflicting builds.
+
+The 1.0.0 admin helper remains compatible. The optional 1.1.0 helper adds detail by mount for condensed scans. AppImage updates leave the helper in place.
+
+## 1.1.0rc1
+
+**DiskLens 1.1.0 RC1** is the first release candidate. It keeps the features and settings from Beta 11.
+
+**Revision 3** updates **The Developer** in **Settings → Themes** to follow Axi. Flat charcoal panels, hard shadows and angular icons frame the results. The active map tile and chart selection use your highlight colour. Choose from 12 Axi presets or enter a hex value. Saved colours carry over. Choose **Highlight colour → Use default → Use colour → Save settings** to switch to Axi Gold.
+
+**Revision 2** gives Skyline a brighter Storage map with dark labels on vivid tiles and white labels on deep blue. File types, File age and the summary icons use the same palette. In every theme, the Changes filters now make room for their counts the first time you open the tab.
+
+- After an all-drives scan, open **Drives** to hide a drive or mount. Choose **Show all** to restore the full report without scanning again.
+- Click column headings to sort results. Explore **File age** and **Changes → Summary** to find out what grew between scans.
+- Choose **Skyline** in **Settings → Themes**, or use the diagonal tile to switch between iruixos Dark and Light.
+
+Standard scans work without an admin helper. The 1.0.0 helper remains compatible. When you install the final stable release, DiskLens turns off **Include pre-releases** and keeps your update schedule.
+
+## 1.1.0beta11
+
+**Skyline** brings a blue city skyline, white rooftops and red highlights to DiskLens. Try it in **Settings → Themes**, first in the third row.
+
+- The top left tile now holds both **iruixos Dark** and **iruixos Light**. Click either side of the diagonal or use the Left and Right arrow keys.
+- All 13 themes fit in the same 12 tiles. Preview a theme, then choose **Save settings** to keep it or **Cancel** to go back.
+
+Beta 11 keeps your current theme and any custom highlight for The Developer. The 1.0.0 admin helper remains compatible.
+
+## 1.1.0beta10
+
+**Faster results on large scans.** Beta 10 sorts files by size faster and reuses that order for unchanged files when you rescan.
+
+- Find files sooner by typing part of a name in **All items** or choosing a category in **File types**.
+- Sort long lists by **Name** faster in **All items** and **Drive tree**. Your selection stays with the same files.
+
+Your settings stay the same. The 1.0.0 admin helper remains compatible.
+
+## 1.1.0beta9
+
+**Less waiting before an update starts downloading.** DiskLens now checks release files in parallel and reuses its GitHub connections during each check. This also speeds up checks when you’re already up to date.
+
+- With **Include pre-releases** enabled, DiskLens checks up to three release tags at a time. It still compares verified versions and gives an available stable upgrade priority when you’re on a beta.
+- Only the selected AppImage downloads. You still choose when to restart and install it.
+
+The faster checks start once you’re running Beta 9. Your current version handles the download of Beta 9 itself. The 1.0.0 admin helper remains compatible.
+
+## 1.1.0beta8
+
+**Sort your scan results.** Click any column heading in **All items**, **Drive tree** or either **Changes** table. Click the same heading again to reverse the order.
+
+- **Trend** sorts by the size of a change in either direction. **Change** sorts from gains to losses or the reverse.
+- File names sort naturally, so Chapter 2 comes before Chapter 10. Missing measurements stay at the bottom, separate from zero bytes.
+- Expanded folders keep their contents together. Large lists sort in the background.
+- You can also sort the tables in Overview, File types, File age, Drives and Scan target.
+
+This is a pre-release. The 1.0.0 admin helper remains compatible.
+
+## 1.1.0beta7
+
+**Explore file age.** In **File types**, choose **File age** to see how much space files occupy by last modification date. Select a time range to open the matching files in **All items**.
+
+- **Changes** adds a summary of the folders that grew most, storage changes by file type and drive, and files that appeared or disappeared between scans.
+- **Automatic updates** start checking as soon as the AppImage updater is ready. If GitHub is unreachable, scheduled checks retry quietly after 1, 5 and 15 minutes. Manual checks and **Only on startup** stay one-shot.
+
+This is a pre-release. The 1.0.0 admin helper remains compatible.
+
+## 1.1.0beta6
+
+**Five new themes.** Open **Settings → Themes** to preview Atlas, Aurora, Graphite, Sea Glass and The Developer alongside the original seven themes.
+
+- **The Developer** pairs charcoal panels and square controls with an amber highlight. Select **Highlight colour** to try 12 presets or enter a six-digit hex colour. Choose **Use colour**, then **Save settings**. Other themes keep their own colours.
+- **All items** shows allocated and apparent totals for your results. Ctrl-click individual rows or Shift-click a range to see their combined sizes alongside the full results. Press Esc or choose **Clear** to clear the selection.
+- Selecting a folder includes its contents. Selecting a child as well counts it once. Snapshots are measured separately, and shared blocks can repeat.
+
+This is a pre-release. The 1.0.0 admin helper remains compatible.
+
+## 1.1.0beta5
+
+**Focus on one mount after a scan.** Open **Drives** in the results toolbar and expand a drive to see its mounts. The button now appears even on a single drive if the scan includes two or more mounts.
+
+- Highlight a mount such as `/home` and choose **Show only this**. Use **Invert selection** to see everything else or **Show all** to restore the full report.
+- The selection applies to all six results tabs, including both scans in **Changes**. Switching views uses the results already in memory and requires no new administrator approval.
+- When you select part of a drive, the summary shows the live files and folders counted on the visible mounts. Overview counts each shared filesystem’s capacity once.
+- **Rescan** still scans the original target. DiskLens remembers hidden mounts that still match and shows new mounts automatically.
+
+This is a pre-release. The 1.0.0 admin helper remains compatible.
+
+## 1.1.0beta4
+
+**Follow downloads in the footer.** DiskLens shows the version being downloaded and the percentage beside it. Click the version to open the update window, or close the window and keep using DiskLens.
+
+- At 100%, DiskLens verifies the download. The usual reminder appears when the update is ready to install. You still choose when to restart.
+- **Choose version…** shows each release’s publication date in your local time. Hover over a build for the time of day. If GitHub can’t provide a date, you can still select the verified build.
+
+This is a pre-release. Choosing a stable version and installing it turns off **Include pre-releases** and keeps your update schedule.
+
+## 1.1.0beta3
+
+**Stable releases and pre-releases now have separate sections.** Click the version in the footer, then open **Choose version…**. When both kinds are available, stable builds appear first with a shield icon. Pre-releases appear below a divider with a stacked layers icon.
+
+- Use the arrow keys to move between builds. The headings are labels and cannot be selected.
+- **Refresh** keeps your selection if the same verified build is still available.
+- To leave the beta, choose **Latest stable**. Installing it turns off **Include pre-releases** and keeps your update schedule.
+
+This is a pre-release. Version switching requires a writable AppImage. The optional admin helper stays in place.
+
+## 1.1.0beta2
+
+**Return to stable from the app.** Select the DiskLens version in the footer, open **Choose version…** and select **Latest stable**. Choose **Prepare downgrade** to download and verify the AppImage. When you’re ready to clear the current scan results, choose **Restart & downgrade**. You can also choose **Later**.
+
+- **Finish a beta cycle.** Installing stable from a pre-release turns off **Include pre-releases**, including when you upgrade to the final release. Your automatic check schedule stays the same. You can opt back in for a future beta.
+- **Choose another version.** The list shows compatible, signed releases. Enable **Include pre-releases** to see early builds too. If GitHub returns an incomplete list, use **Refresh** to try again.
+- **A smoother header.** The artwork fades in beside the DiskLens name and the admin badge across all seven themes.
+- **DiskLens window icons.** The portable build sends the themed DiskLens logo to Wayland desktops that support window icons. Your desktop controls where icons appear.
+
+This is a pre-release. Version switching requires a writable AppImage. It leaves the optional system admin helper in place. Older versions may lack newer fixes and features.
+
+## 1.1.0beta1
+
+**Choose which drives appear in your results.** After scanning two or more drives, open **Drives** in the results toolbar. Uncheck a drive to hide it from every tab. Choose **Show all** to bring it back. DiskLens keeps the original scan in memory, so you can change your selection without scanning again or authorizing another admin scan.
+
+- **Overview** recalculates capacity, counts and rankings for the visible drives. A shared storage pool stays together and its space counts once.
+- **Drive tree**, **All items**, **Storage map** and **File types** follow the same selection. You can still search and filter within those results.
+- **Changes** applies the selection to both scans. Hiding a drive never counts as deleting its files.
+- **Rescan** still scans the original target. Matching drives keep their visibility. **Scan details** covers the full scan.
+
+The 1.0.0 admin helper remains compatible. The optional beta helper keeps per-drive file type totals and direct folder rankings for large, condensed scans. With an older helper, affected views show **Indexed only**.
+
+This is a pre-release. To try it alongside the stable version, keep a separate copy of each AppImage.
+
 ## 1.0.0
 
 **DiskLens 1.0 is here.** Find out where your disk space went, explore the folders that use it and see what changed between scans. DiskLens opens in standard mode and waits for you to start a read-only scan.

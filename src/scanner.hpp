@@ -128,6 +128,30 @@ private:
 };
 enum class DirectoryMode { Overall, Independent, Direct };
 
+enum class AgeBand : uint8_t { Week, Month, HalfYear, Year, Older, Future, Unknown, Count };
+inline constexpr unsigned ageCount=unsigned(AgeBand::Count);
+// Use the same rolling 24-hour intervals for the chart and its drill-down.
+// Unsigned subtraction also handles dates before 1970 without signed overflow.
+constexpr AgeBand fileAge(int64_t modified,int64_t reference) {
+    if (modified==unknownModified) return AgeBand::Unknown;
+    if (modified>reference) return AgeBand::Future;
+    const auto elapsed=uint64_t(reference)-uint64_t(modified);
+    constexpr uint64_t day=86400;
+    if (elapsed<=7*day) return AgeBand::Week;
+    if (elapsed<=30*day) return AgeBand::Month;
+    if (elapsed<=180*day) return AgeBand::HalfYear;
+    if (elapsed<=365*day) return AgeBand::Year;
+    return AgeBand::Older;
+}
+struct AgeTotal {
+    uint64_t bytes=0,files=0,missing=0;
+    void include(AgeTotal part) {
+        bytes=addLength(bytes,part.bytes);
+        files+=part.files;
+        missing+=part.missing;
+    }
+};
+
 struct DirectFolder {
     Id id;
     uint64_t bytes;
@@ -137,20 +161,42 @@ struct DirectFolder {
     bool operator==(const DirectFolder &) const=default;
 };
 
-struct Report {
-    bool targeted=false;
-    std::string folder;
-    const std::string &scanRoot(size_t volume) const {return folder.empty()?volumes[volume].path:folder;}
+// Preserve the same bounded leaders for a mount and for the whole report.
+// A large drive can occupy every position in the combined rankings.
+struct ReportStats {
     struct Ranking {
         std::vector<Id> dirs,files,independent;
         std::vector<DirectFolder> direct;
         void addDirect(DirectFolder folder);
     };
     Ranking live,history,apparentLive,apparentHistory;
+    Ranking &ranking(bool snapshots,SizeMetric metric) {
+        if (metric==SizeMetric::Apparent) return snapshots?apparentHistory:apparentLive;
+        return snapshots?history:live;
+    }
     const Ranking &ranking(bool snapshots,SizeMetric metric) const {
         if (metric==SizeMetric::Apparent) return snapshots?apparentHistory:apparentLive;
         return snapshots?history:live;
     }
+    FileBreakdown fileTypes;
+    std::array<std::array<AgeTotal,ageCount>,2> ages{};
+    std::array<std::array<Id,typeCount>,2> indexedFiles{};
+    void clearIndex() {
+        ages={};
+        indexedFiles={};
+        live={}; history={}; apparentLive={}; apparentHistory={};
+    }
+};
+
+struct Report : ReportStats {
+    int64_t ageReference=unknownModified;
+    bool targeted=false;
+    std::string folder;
+    const std::string &scanRoot(size_t volume) const {return folder.empty()?volumes[volume].path:folder;}
+    // Populated on multi-mount scans. Older helpers can only supply the
+    // retained file names and direct contents for individual mounts.
+    std::vector<ReportStats> byMount;
+    bool collectedByMount=false;
     // Old helpers only provide indexed rows for the two new rankings.
     bool collectedRankings=false;
     bool indexedRanking(DirectoryMode mode) const {
@@ -159,9 +205,6 @@ struct Report {
             if (v.hiddenDirs || (mode==DirectoryMode::Direct && v.hiddenFiles)) return true;
         return false;
     }
-    FileBreakdown fileTypes;
-    // Count the drill-down rows separately only when the index is condensed.
-    std::array<std::array<Id,typeCount>,2> indexedFiles{};
     std::vector<Volume> volumes;
     std::vector<MountTotals> perVolume;
     std::vector<ExcludedMount> excluded;

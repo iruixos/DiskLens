@@ -1,5 +1,7 @@
-"""Verify a complete, trusted local release without repackaging or installing it."""
+"""Verify a trusted local release or compare it with GitHub release metadata."""
+import argparse
 from hashlib import file_digest, sha256
+import json
 import os
 import re
 import struct
@@ -15,7 +17,7 @@ import run
 ROOT = run.BUILD.parent
 sys.path.insert(0, str(ROOT))
 from package import COMMON, admin_names, build_version, source_files, verify_admin_package
-from releases import EDITIONS, suffix
+from releases import EDITIONS, channel_for, release_label, suffix
 
 
 def verify_guides(root, version, revision):
@@ -23,14 +25,14 @@ def verify_guides(root, version, revision):
     changelog = (root / "CHANGELOG.md").read_text()
     if changelog.splitlines().count(f"## {version}") != 1:
         raise ValueError(f"Expected one changelog entry for {version}")
-    tag = f"release-{version}{suffix(revision)}"
+    tag = release_label(version, revision)
     image = f"DiskLens-{version}-x86_64{suffix(revision)}.AppImage"
     sources = (f"DiskLens-{version}-source.zip", f"DiskLens-{version}-third-party-sources.tar")
     for name in ("README.md", "UPDATES.md", "THIRD_PARTY.md"):
         text = (root / name).read_text()
-        required = [tag, image]
-        if name != "README.md":
-            required.extend(sources)
+        if not re.search(r"(?<![\w.-])" + re.escape(tag) + r"(?![\w.-])", text):
+            raise ValueError(f"Missing {tag} in {name}")
+        required = [image, *sources]
         if name != "THIRD_PARTY.md":
             required.append(f"dist/{version}/")
         for item in required:
@@ -75,6 +77,42 @@ def inventory(dist, version, revision):
         extra = sorted(p.name for p in entries - expected)
         raise ValueError(f"Unexpected release contents in {dist}. Missing {missing}, extra {extra}")
     return binary, native, source, helpers, image, components, metadata
+
+
+def verify_published(dist, version, revision, release):
+    """Compare public metadata with all files in a previously verified signed folder."""
+    if not inventory(dist, version, revision)[-1]:
+        raise ValueError("Verify the signed release folder first.")
+    if not isinstance(release, dict) or not isinstance(release.get("assets"), list):
+        raise ValueError("Expected a single GitHub release response.")
+    tag = release_label(version, revision)
+    errors = []
+    expected = dict(tag_name=tag, draft=False, prerelease=channel_for(version) == "preview",
+                    html_url=f"https://github.com/iruixos/DiskLens/releases/tag/{tag}")
+    for key, value in expected.items():
+        if release.get(key) != value:
+            errors.append(f"Expected {key} to be {value!r}")
+    body = release.get("body") or ""
+    if re.search(r"\]\(\s*<?(?:\.{0,2}/)*(?:Workshop|dist)/", body, re.IGNORECASE):
+        errors.append("Replace local Workshop or dist links in the description with public links")
+    remote = {asset["name"]: asset for asset in release["assets"]}
+    if len(remote) != len(release["assets"]):
+        errors.append("Duplicate GitHub asset names")
+    files = {p.name: p for p in dist.iterdir()}
+    for name in sorted(files.keys() - remote.keys()):
+        errors.append(f"Missing on GitHub — {name}")
+    for name in sorted(remote.keys() - files.keys()):
+        errors.append(f"Unexpected on GitHub — {name}")
+    for name in sorted(files.keys() & remote.keys()):
+        asset, path = remote[name], files[name]
+        with path.open("rb") as stream:
+            digest = "sha256:" + file_digest(stream, "sha256").hexdigest()
+        if (asset.get("state") != "uploaded" or asset.get("size") != path.stat().st_size
+                or asset.get("digest") != digest):
+            errors.append(f"Check upload state, size and SHA-256 — {name}")
+    if errors:
+        raise ValueError("\n".join(errors))
+    return len(files)
 
 
 def verify():
@@ -147,4 +185,14 @@ def verify():
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run the release checks with Python assertions enabled.")
-    verify()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--published", action="store_true", help="Read one GitHub release JSON response on stdin")
+    if parser.parse_args().published:
+        version, revision = build_version()
+        try:
+            count = verify_published(ROOT / "dist" / version, version, revision, json.load(sys.stdin))
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            parser.error(str(error))
+        print(f"{release_label(version, revision)} and all {count} files match the supplied GitHub release metadata.")
+    else:
+        verify()

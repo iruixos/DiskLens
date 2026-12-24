@@ -5,14 +5,44 @@ CXXFLAGS += -std=c++20 -Wall -Wextra -Wpedantic -pthread -fPIC
 LDLIBS += $(shell pkg-config --libs Qt6Widgets Qt6Svg Qt6DBus libseccomp sm ice) -pthread
 CORE = build/admin.o build/workload.o build/scanner.o build/volumes.o build/guard.o build/target.o build/file_types.o
 RCC ?= $(shell pkg-config --variable=libexecdir Qt6Core)/rcc
-UI = build/theme.o build/tree.o build/items.o build/desktop.o build/brandcredit.o build/assets.o build/header.o build/window.o build/widgets.o build/scandial.o build/logout.o build/preference.o build/navigation.o
+UI = build/axi.o build/theme.o build/tree.o build/items.o build/desktop.o build/brandcredit.o build/assets.o build/header.o build/window.o build/widgets.o build/scandial.o build/logout.o build/preference.o build/navigation.o
 
 UI += build/chooser.o build/folders.o build/profile.o build/activity.o build/settings.o build/installation.o
-UI += build/storage_map.o build/dashboard.o build/type_view.o build/filters.o build/filter_dialog.o
-UI += build/helper_package.o build/helper_terminal.o build/comparison.o build/change_view.o
-UI += build/updates.o build/update_view.o build/pyramid.o build/disk_stack.o
+UI += build/theme_art.o build/theme_picker.o build/sorting.o
+UI += build/storage_map.o build/dashboard.o build/drive_scope.o build/type_view.o build/filters.o build/filter_dialog.o
+UI += build/helper_package.o build/helper_terminal.o build/comparison.o build/change_view.o build/change_summary.o
+UI += build/updates.o build/update_view.o build/pyramid.o build/disk_stack.o build/drive_filter.o build/wayland_icons.o
 
 all: build/disklens
+
+# The Debian 13 Qt 6.8 Wayland shell has no xdg-toplevel-icon support.
+# Keep QPA access confined to that Qt series. Newer Qt uses QWindow's icon.
+QT_GUI_VERSION := $(shell pkg-config --modversion Qt6Gui)
+ifneq ($(filter 6.8.%,$(QT_GUI_VERSION)),)
+QT_GUI_PRIVATE := $(shell pkg-config --variable=includedir Qt6Gui)/QtGui/$(QT_GUI_VERSION)/QtGui
+WAYLAND_DATA := $(shell pkg-config --variable=pkgdatadir wayland-protocols)
+ICON_XML := $(WAYLAND_DATA)/staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml
+SHELL_XML := $(WAYLAND_DATA)/stable/xdg-shell/xdg-shell.xml
+ifneq ($(and $(wildcard $(QT_GUI_PRIVATE)/qpa/qplatformnativeinterface.h),$(wildcard $(ICON_XML)),$(shell pkg-config --exists wayland-client wayland-scanner && echo yes)),)
+UI += build/xdg-icon.o build/xdg-shell.o
+LDLIBS += $(shell pkg-config --libs wayland-client)
+build/wayland_icons.o: private CPPFLAGS += -DDISKLENS_WAYLAND_ICONS -Ibuild -I$(QT_GUI_PRIVATE) $(shell pkg-config --cflags wayland-client)
+build/wayland_icons.o: build/xdg-icon.h
+build/xdg-icon.h: $(ICON_XML)
+	@mkdir -p build
+	wayland-scanner client-header $< $@
+build/xdg-icon.c: $(ICON_XML)
+build/xdg-shell.c: $(SHELL_XML)
+build/xdg-icon.c build/xdg-shell.c:
+	@mkdir -p build
+	wayland-scanner private-code $< $@
+build/xdg-%.o: build/xdg-%.c
+	$(CC) $(CFLAGS) -fPIC $(shell pkg-config --cflags wayland-client) -c $< -o $@
+else ifeq ($(PORTABLE),1)
+$(error Qt 6.8 portable builds require qt6-base-private-dev, libwayland-dev, libwayland-bin and wayland-protocols)
+endif
+endif
+
 build/disklens: $(CORE) $(UI) build/main.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
@@ -26,7 +56,7 @@ SESSION_CALLS = SmcOpenConnection SmcCloseConnection SmcSetProperties SmcGetIceC
     IceSetShutdownNegotiation IceConnectionNumber IceProcessMessages SmcInteractRequest \
     SmcInteractDone SmcSaveYourselfDone
 build/check: LDFLAGS += $(foreach call,$(SESSION_CALLS) lstat readlink,-Wl,--wrap=$(call))
-CHECKS = check large storage logout settings visualization file_types rankings filters sizes terminal helper_packages changes themes
+CHECKS = check large storage logout settings visualization file_types rankings filters sizes terminal helper_packages changes themes drives sorting
 build/tests/%.o: tests/%.cpp
 	@mkdir -p build/tests
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(shell pkg-config --cflags Qt6Test) -UNDEBUG -MMD -MP -c $< -o $@
@@ -91,7 +121,7 @@ test-update-pilot:
 APP_VERSION := $(shell sed -n 's/.*constexpr auto version="\(.*\)";/\1/p' src/window.hpp)
 ADMIN_RESOURCE := $(wildcard build/admin-$(APP_VERSION).qrc)
 ADMIN_PACKAGES := $(if $(ADMIN_RESOURCE),$(wildcard build/disklens-admin-$(APP_VERSION)-* build/disklens-admin_$(APP_VERSION)-*))
-build/assets.cpp: Makefile src/window.hpp assets/resources.qrc $(wildcard assets/*.svg assets/licenses/*) assets/LICENSE-iruixos.txt $(wildcard packaging/appimage/runtime-licenses/*) $(ADMIN_RESOURCE) $(ADMIN_PACKAGES)
+build/assets.cpp: Makefile src/window.hpp assets/resources.qrc $(wildcard assets/*.svg assets/*.png assets/licenses/*) assets/LICENSE-iruixos.txt $(wildcard packaging/appimage/runtime-licenses/*) $(ADMIN_RESOURCE) $(ADMIN_PACKAGES)
 	@mkdir -p build
 	SOURCE_DATE_EPOCH=1704067200 $(RCC) -name disklens assets/resources.qrc $(ADMIN_RESOURCE) -o $@
 build/assets.o: build/assets.cpp

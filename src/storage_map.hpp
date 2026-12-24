@@ -11,6 +11,7 @@ namespace lens {
 // One level of the allocation tree. Mount IDs match TreeModel. The virtual
 // root is none, and a row with ID none represents bytes without an entry.
 struct MapLevel {
+    DriveFilter driveScope;
     const Report *report=nullptr;
     Id parent=none;
     bool history=false,measured=false;
@@ -59,7 +60,8 @@ public:
     std::function<void(Id)> showInTree,open;
     std::function<void(Id,QPoint)> menu;
     StorageMap();
-    void setReport(const Report *,SizeFormat,bool restore=false,bool history=false,Id root=none,Id selected=none);
+    void setReport(const Report *,SizeFormat,bool restore=false,bool history=false,Id root=none,Id selected=none,
+                   DriveFilter drives={});
     void setFormat(SizeFormat);
     Id parentId() const {return deferred?deferredFolder:level.parent;}
     Id currentId() const;

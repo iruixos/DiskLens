@@ -40,7 +40,7 @@ class TypeView;
 class ChangeView;
 class Comparison;
 class DriveDashboard;
-inline constexpr auto version="1.0.0";
+inline constexpr auto version="1.1.0";
 inline constexpr int packageRevision=1;
 using SystemCall=std::function<QDBusPendingCall(const QDBusMessage &)>;
 class Window : public QWidget {
@@ -60,6 +60,9 @@ class Window : public QWidget {
     QCheckBox *external, *snapshots;
     QPushButton *scanButton, *detailsButton, *pauseButton, *adminButton;
     QPushButton *targetButton, *settings, *profileButton, *homeButton, *backButton;
+    QPushButton *driveButton;
+    DriveFilter driveScope;
+    unsigned driveCount=0;
     QAction *profileAction;
     ScanProfile scannedProfile;
     QLabel *scopeLabel, *readyScope, *readyMark, *scanNotice;
@@ -92,6 +95,10 @@ class Window : public QWidget {
     AdvancedFilters advanced;
     QPushButton *filterButton,*clearFilters;
     QLabel *filterSummary;
+    QLabel *resultTotal,*selectionTotal;
+    QPushButton *clearSelection;
+    bool totalsPending=false;
+    ItemTotals selectedItems;
     DriveDashboard *dashboard;
     QLabel *rankNote;
     QStackedWidget *pages;
@@ -116,6 +123,8 @@ class Window : public QWidget {
     void showRanks(bool directoriesOnly=false);
     QWidget *driveTree();
     QWidget *itemActions(QTreeView *view);
+    QWidget *itemTotalBar();
+    void refreshItemTotals();
     bool canOpen(Id id) const;
     QString locationAction(Id id) const;
     void reveal(Id id);
@@ -124,6 +133,10 @@ class Window : public QWidget {
     QWidget *readyPage();
     void setReady(bool);
     void updateToolbar();
+    void chooseDrives();
+    void showDrives(const std::set<Id> &hidden);
+    int selectedMount() const;
+    bool condensedView() const {return driveScope?driveScope->condensed:report && report->condensed();}
     void rememberView(Navigation &,bool sameReport);
     void keepStandard();
     void restoreStandard();
@@ -153,6 +166,7 @@ class Window : public QWidget {
     ItemFilter itemFilter() const;
     void setItemFilter(ItemFilter filter);
     void filter();
+    void filterItems(std::shared_ptr<Navigation> restore);
     void showItem(Id id);
     void showDetails();
     void warnBeforeClose(bool logoutCancelled);

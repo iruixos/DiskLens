@@ -22,7 +22,7 @@ VERSION, REVISION = build_version()
 sys.path.insert(0, str(UPDATER))
 from installation import digest, matches
 from releases import (EDITIONS, LIMIT, MAX_SIZE, NAME, UpdateError, atom_tags, authenticate,
-                      channel_for, download, metadata, require, suffix, valid_tag)
+                      channel_for, download, metadata, release_label, require, valid_tag)
 sys.path.pop(0)
 
 PUBLIC = UPDATER / 'public.pem'
@@ -98,7 +98,7 @@ def run(args):
     signature = args.out / (NAME + '.sig')
     if args.action == 'create':
         revision = max(item['revision'] for item in items)
-        tag = args.tag if args.tag is not None else f'release-{VERSION}{suffix(revision)}'
+        tag = args.tag if args.tag is not None else release_label(VERSION, revision)
         require(valid_tag(tag), 'Expected a simple release label without path separators')
         require(all(item['revision'] == REVISION for item in items), 'Unexpected packaging revision')
         require(not args.out.is_symlink() and all(not p.exists() and not p.is_symlink() for p in

@@ -16,20 +16,24 @@ DOCUMENTATION = ["README.md", "CHANGELOG.md", "UPDATES.md", "LICENSE", "THIRD_PA
                  "docs/source-files.tsv", *(f"docs/{name}.png" for name in (
     "ready", "pending", "admin-ready", "profile", "profile-custom", "home", "standard-empty",
     "update-choice", "update-settings", "update-progress", "update-ready", "update-installed",
+    "update-versions", "update-downgrade", "update-footer", "update-offline",
     "overview", "tree", "items", "admin-scan", "progress", "progress-paused", "progress-waiting",
     "progress-stopping", "circular", "pyramid", "disk-stack",
-    "snapshots", "targets", "picker", "folder", "mounts", "settings", "settings-dashboard",
+    "snapshots", "targets", "picker", "folder", "mounts", "settings", "settings-themes", "settings-dashboard",
     "settings-display", "settings-power", "settings-privacy", "settings-about", "settings-scanning",
     "top20", "helper-setup", "helper-update", "licences", "storage-map", "map-folder", "map-snapshots", "map-compact",
-    "drive-dashboard", "drive-compact", "drive-pool", "file-types", "type-files",
-    "type-snapshots", "type-compact", "rank-overall", "rank-independent",
-    "rank-direct", "rank-compact", "filters", "filtered-items", "filters-compact",
+    "drive-dashboard", "drive-compact", "drive-pool", "drive-picker", "mount-picker", "drive-filtered", "file-types", "type-files",
+    "type-snapshots", "type-compact", "file-age", "age-files", "rank-overall", "rank-independent",
+    "rank-direct", "rank-compact", "filters", "filtered-items", "selected-items", "filters-compact",
     "size-ranking", "size-tree", "sizes-compact", "helper-review", "helper-terminal", "helper-success",
     "helper-input", "helper-debian", "helper-fedora", "helper-atomic", "helper-restart",
-    "changes-ready", "changes", "changes-compact",
+    "changes-ready", "changes", "changes-compact", "change-summary", "drive-summary",
+    "sort-changes", "sort-items", "sort-tree",
     "theme-contrast", "theme-ultraviolet", "theme-terminal",
-    "theme-light", "theme-solar", "theme-glacier")), "docs/circular-preview.gif"]
-COMMON = ["assets/LICENSE-iruixos.txt", "assets/disklens.desktop", "assets/disklens.svg", *DOCUMENTATION]
+    "theme-light", "theme-solar", "theme-glacier", "theme-atlas", "theme-aurora", "theme-graphite",
+    "theme-sea-glass", "theme-developer", "theme-skyline", "skyline-home", "developer-highlight")), "docs/circular-preview.gif"]
+COMMON = ["assets/LICENSE-iruixos.txt", "assets/licenses/Axi.txt", "assets/disklens.desktop",
+          "assets/disklens.svg", *DOCUMENTATION]
 
 # Only the packaging tools and direct helper dependencies belong in the
 # Arch build environment. makepkg records every visible package in .BUILDINFO.
@@ -39,6 +43,7 @@ ARCH_BUILD_PACKAGES = ("pacman", "fakeroot", "libarchive", "coreutils", "bash", 
 
 def source_files(root):
     patterns = ("src/*.cpp", "src/*.hpp", "assets/*.svg", "assets/resources.qrc", "assets/licenses/*",
+                "assets/skyline.png", "assets/skyline-rooftops.png",
                 "sign_updates.py", "packaging/updater/*.py", "packaging/updater/public.pem",
                 "packaging/admin/PKGBUILD", "packaging/admin/build.py", "packaging/admin/*.service",
                 "packaging/admin/control", "packaging/admin/daemon-reload", "packaging/admin/*.spec",

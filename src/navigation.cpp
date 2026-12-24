@@ -27,6 +27,13 @@ void restoreView(const Navigation::View &state,QTreeView *view,const Model &mode
 }
 }
 
+QModelIndex singleSelection(QTreeView *view) {
+    const auto ranges=view->selectionModel()->selection();
+    if (ranges.size()!=1 || ranges.front().height()!=1) return {};
+    const auto current=view->currentIndex();
+    return ranges.front().contains(current)?current:QModelIndex(ranges.front().topLeft());
+}
+
 void Navigation::remember(const Report &r,QTreeView *tree,const QSet<Id> &branches,
                           QTreeView *items,const QSet<Id> &folders,bool sameReport,Id mapParent,Id mapItem) {
     saved=true;
@@ -43,8 +50,8 @@ void Navigation::remember(const Report &r,QTreeView *tree,const QSet<Id> &branch
     auto capture=[&](View &state,QTreeView *view,const QSet<Id> &expanded) {
         for (Id id:expanded)
             if (auto b=bookmark(id)) state.expanded.push_back(std::move(*b));
-        const auto selected=view->currentIndex();
-        if (selected.isValid() && view->selectionModel()->hasSelection()) {
+        const auto selected=singleSelection(view);
+        if (selected.isValid()) {
             state.selected=bookmark(selected.internalId());
             state.column=selected.column();
         }
@@ -57,7 +64,9 @@ void Navigation::remember(const Report &r,QTreeView *tree,const QSet<Id> &branch
     // A single mount opens directly on its contents. Follow that automatic
     // starting level if a rescan adds or removes a drive. A folder the user
     // entered, or an exact return from Admin mode, keeps its original path.
-    mapOverview=!sameReport && (r.volumes.size()==1?mapParent==r.items.size():mapParent==none);
+    const auto visible=driveScope?driveScope->mounts.size():r.volumes.size();
+    const auto first=driveScope?driveScope->mounts.front():0;
+    mapOverview=!sameReport && (visible==1?mapParent==r.items.size()+first:mapParent==none);
     if (mapParent!=none && !mapOverview) mapFolder=bookmark(mapParent);
     if (mapItem!=none) mapSelection=bookmark(mapItem);
 }
@@ -68,6 +77,8 @@ void Navigation::resolve(const Report &r,std::stop_token stop) {
     // A stopped scan may have a small, complete index of partial results.
     // Use its default view rather than applying an interrupted search.
     if (stop.stop_requested()) *this={};
+    if (driveScope) driveScope=driveScope->restored(r);
+    if (driveScope && volume>=0 && !driveScope->includes(volume)) volume=-1;
     if (!r.includeSnapshots) {
         if (filter.category.history) filter.category={};
         filter.advanced.source=AdvancedFilters::Both;
@@ -78,7 +89,7 @@ void Navigation::resolve(const Report &r,std::stop_token stop) {
         filter.advanced.upper={};
         filter.advanced.sizeMetric=SizeMetric::Allocated;
     }
-    rows=ItemModel::collect(r,query,filter,volume,r.stopped?std::stop_token{}:stop);
+    rows=ItemModel::collect(r,query,filter,volume,r.stopped?std::stop_token{}:stop,driveScope);
     if (!saved || stop.stop_requested()) return;
 
     // Compare raw names before reconstructing paths. Row numbers, ordering
@@ -116,6 +127,9 @@ void Navigation::resolve(const Report &r,std::stop_token stop) {
 
 void Navigation::restore(QTreeView *tree,QTreeView *items) const {
     restoreView(drives,tree,*static_cast<TreeModel*>(tree->model()));
+    restoreItems(items);
+}
+void Navigation::restoreItems(QTreeView *items) const {
     restoreView(all,items,*static_cast<ItemModel*>(items->model()));
 }
 }

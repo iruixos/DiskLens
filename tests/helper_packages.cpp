@@ -41,7 +41,8 @@ void selection() {
     assert(HelperSetup::installed(version).state==HelperSetup::Current);
     assert(HelperSetup::checksPoolMembers("0.10.1") && HelperSetup::checksPoolMembers("1.0.0"));
     for (auto earlier:{"0.10.0","0.10.1rc1","","invalid"}) assert(!HelperSetup::checksPoolMembers(earlier));
-    for (auto earlier:{"0.9.99","0.10.0alpha1","0.10.0alpha3","0.10.0alpha4","0.10.0beta1","0.10.0rc1","0.10.0","0.10.1"})
+    for (auto earlier:{"0.9.99","0.10.0alpha1","0.10.0alpha3","0.10.0alpha4","0.10.0beta1","0.10.0rc1",
+                       "0.10.0","0.10.1","1.0.0","1.1.0beta11"})
         assert(HelperSetup::installed(earlier).state==HelperSetup::Older);
     for (auto newer:{"999.0.0alpha10","999.0.0beta1","999.0.0rc1","999.0.0"})
         assert(HelperSetup::installed(newer).state==HelperSetup::Other);

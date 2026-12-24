@@ -4,6 +4,7 @@ from hashlib import sha256
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 from io import BytesIO
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
@@ -85,6 +86,12 @@ def disks(base):
 """)
     create(base, "canary", "unchanged")
     create(base, "Travel/External.txt", "External")
+    # Distinct logical Btrfs devices on the same unprivileged fixture.
+    for name in ("Work/Downloads/Linux images.iso", "Work/Documents/Journal.pdf",
+                 "Work/Projects/Build cache.tar", "Studio/Videos/Expedition.mkv",
+                 "Studio/Music/Travel.flac", "Studio/Media/Last render.mkv",
+                 "Vault/Games/Game library.dat", "Vault/Pictures/Import.raw"):
+        create(base, name)
     exports = base / "Archive/Studio/Exports"
     exports.mkdir(parents=True)
     for n in range(3072):
@@ -144,6 +151,11 @@ def disks(base):
     ]:
         create(types, name).write_bytes(os.urandom(kib*1024))
     os.link(types / "Films/Orion.MKV", types / "Clips/Orion.mkv")
+    for name, days in [("Films/Orion.MKV", 215), ("Clips/Walk.mp4", 45), ("Games/World.pak", 13),
+                       ("Backups/Home.tar.zst", 480), ("Camera/Morning.webp", 550), ("Camera/Trail.jpeg", 70),
+                       ("Downloads/os.img.xz", 24), ("Music/Evening.flac", 150), ("Cache/assets.dat", 260)]:
+        stamp = int(time.time()) - 86400 * days
+        os.utime(types / name, (stamp, stamp))
     create(types, "Documents/Empty.txt")
     create(types, ".jpg")
     (types / "link.iso").symlink_to(types / "Films/Orion.MKV")
@@ -202,7 +214,7 @@ def disks(base):
     (storage / "shortcut").symlink_to(base / "Travel")
     (storage / "cycle").symlink_to(storage)
     os.mkfifo(storage / "pipe")
-    for name in ["Storage", "Storage/Movies", "Storage/Movies/Aurora.mkv", "Travel"]:
+    for name in ["Storage", "Storage/Movies", "Storage/Movies/Aurora.mkv", "Travel", "Work", "Studio", "Vault"]:
         os.utime(base / name, (1000000000, 1000000000))
 
 
@@ -211,6 +223,7 @@ def fingerprint(base):
         s = (base / name).lstat()
         return s.st_atime_ns, s.st_mtime_ns, s.st_ctime_ns, s.st_size, s.st_mode
     return [attrs(name) for name in ("Storage", "Storage/Movies", "Storage/Movies/Aurora.mkv", "Travel", "canary",
+                                     "Work", "Studio", "Vault",
                                      "Filters/Films", "Filters/Films/Northern Lights 04.mkv", "Filters/.outtakes",
                                      "Sizes/Virtual machines/Studio.qcow2", "Sizes/Projects", "Sizes/Projects/Notes.md")]
 
@@ -363,12 +376,46 @@ def progress_choices(build, base, env):
         launch("disk-stack", "--settings", "reset", "--expect-theme", "6")
         assert path.read_bytes() == legacy + default_profile + default_ui + theme + b"0\n"
         path.unlink()
+    # The extended colour record has the same size as the legacy theme.
+    # Saving a familiar theme must retain the custom Developer highlight.
+    extended = b"DL.theme.2="
+    path.write_bytes(plain + theme + b"0\n")
+    inode = path.stat().st_ino
+    launch("classic", "--settings", "developer")
+    assert path.read_bytes() == plain + extended + b"D,3b82f6\n"
+    launch("classic", "--settings", "skyline", "--expect-theme", "11")
+    assert path.read_bytes() == plain + extended + b"K,3b82f6\n"
+    launch("classic", "--settings", "cancel", "--expect-theme", "12")
+    assert path.read_bytes() == plain + extended + b"K,3b82f6\n"
+    launch("classic", "--settings", "theme", "--expect-theme", "12")
+    assert path.read_bytes() == plain + extended + b"6,3b82f6\n"
+    launch("classic", "--settings", "reset", "--expect-theme", "6")
+    assert path.read_bytes() == legacy + default_profile + default_ui + theme + b"0\n"
+    assert path.stat().st_ino == inode
+    # A saved R2 swatch remains an explicit RGB, including the former default.
+    for rgb in ("ffc440", "3e81f6", "000000"):
+        record = plain + extended + f"D,{rgb}\n".encode()
+        path.write_bytes(record)
+        launch("classic", "--settings", "cancel", "--expect-theme", "11", "--expect-highlight", rgb)
+        assert path.read_bytes() == record
+        launch("classic", "--settings", "theme")
+        assert path.read_bytes() == plain + extended + f"6,{rgb}\n".encode()
+    for index, key in enumerate("AUGSDK", 7):
+        record = plain + extended + key.encode() + b",ffc53d\n"
+        path.write_bytes(record)
+        launch("classic", "--settings", "load", "--expect-theme", str(index))
+        assert path.read_bytes() == record
+    launch("classic", "--settings", "theme")
+    assert path.read_bytes() == plain + theme + b"6\n"
+    path.unlink()
     for bad in (b"DiskLens.circular=2\n", b"DiskLens.progress=X\n"):
         path.write_bytes(bad)
         launch("circular", "--choose", "pyramid", "--unsaved")
         assert path.read_bytes() == bad
         path.unlink()
-    for bad in (theme + b"7\n", theme + b"x\n", theme + b"1", theme + b"1\n ",
+    for bad in (extended + b"X,123456\n", extended + b"D,12f45g\n", extended + b"D:123456\n",
+                extended + b"D,12345\n", extended + b"D,1234567\n",
+                theme + b"7\n", theme + b"x\n", theme + b"1", theme + b"1\n ",
                 theme.replace(b"v1", b"v0") + b"2\n", theme + b"2 "):
         path.write_bytes(plain + bad)
         launch("circular", "--settings", "theme", "--unsaved", "--expect-theme", "0")
@@ -467,7 +514,9 @@ def run(build=BUILD, environment=None):
         create(base, "Restricted/Home/Document", "readable via own folder")
         (base / "Restricted").chmod(0o111)
         try:
-            data = subprocess.check_output([build / "check"], cwd=tmp, env=env, timeout=30)
+            # One process exercises all themes and renders 88 screenshots.
+            # Allow for software rendering at fractional desktop scales.
+            data = subprocess.check_output([build / "check"], cwd=tmp, env=env, timeout=120)
         finally:
             (base / "Restricted").chmod(0o700)
         assert before == fingerprint(base)
@@ -475,16 +524,17 @@ def run(build=BUILD, environment=None):
         for name in ["ready", "overview", "home", "top10", "tree", "items", "compact", "pending", "snapshots", "deep",
                      "scan-close", "discovering", "progress-menu", "circular-compact", "progress", "pyramid", "disk-stack", "circular",
                      "progress-paused", "progress-waiting", "progress-stopping", "targets", "picker", "folder", "mounts",
-                     "profile", "profile-custom", "helper-update", "settings", "settings-scanning", "settings-dashboard",
+                     "profile", "profile-custom", "helper-update", "settings", "settings-themes", "settings-scanning", "settings-dashboard",
                      "settings-display", "settings-power", "settings-privacy", "settings-about", "helper-setup", "licences",
                      "settings-compact", "top20", "storage-map", "map-folder", "map-snapshots",
                      "drive-dashboard", "map-compact", "drive-compact", "drive-pool",
-                     "file-types", "type-files", "type-snapshots", "type-compact",
+                     "file-types", "type-files", "type-snapshots", "type-compact", "file-age", "age-files",
                      "rank-overall", "rank-independent", "rank-direct", "rank-compact",
-                     "filters", "filtered-items", "filters-compact",
+                     "filters", "filtered-items", "selected-items", "filters-compact",
                      "size-ranking", "size-tree", "sizes-compact", "helper-review", "helper-terminal", "helper-success",
                      "helper-input", "helper-debian", "helper-fedora", "helper-atomic", "helper-restart",
-                     "changes-ready", "changes", "changes-compact",
+                     "changes-ready", "changes", "change-summary", "changes-compact",
+                     "drive-picker", "drive-filtered", "drive-filtered-compact", "drive-changes", "drive-summary", "mount-picker",
                      "theme-contrast", "theme-ultraviolet", "theme-terminal",
                      "theme-light", "theme-solar", "theme-glacier"]:
             size = int(previews.readline())

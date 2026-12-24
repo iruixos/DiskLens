@@ -18,7 +18,7 @@ import sign_updates as signer
 sys.path.pop(0)
 sys.path.insert(0, str(ROOT / 'packaging/updater'))
 from installation import identity
-from releases import NAME, UpdateError, channel_for, suffix
+from releases import NAME, UpdateError, channel_for, release_label, suffix
 sys.path.pop(0)
 
 
@@ -60,7 +60,8 @@ class PublisherTests(TestCase):
     def test_sign_and_confirm_complete_release(self):
         self.sign()
         raw = (self.dest / NAME).read_bytes()
-        self.assertEqual(json.loads(raw)['tag'], f'release-{signer.VERSION}{suffix(signer.REVISION)}')
+        self.assertEqual(json.loads(raw)['tag'], release_label(signer.VERSION, signer.REVISION))
+        self.assertEqual(json.loads(raw)['channel'], channel_for(signer.VERSION))
         self.assertEqual((self.dest / (NAME + '.sig')).stat().st_size, 64)
         self.assertEqual(len((self.dest / 'SHA256SUMS').read_text().splitlines()), 3)
         with self.assertRaisesRegex(UpdateError, 'overwrite'):

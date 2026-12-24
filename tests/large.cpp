@@ -1,9 +1,12 @@
 // Synthetic data only. Never enumerate the machine running this test.
 #include "navigation.hpp"
+#include "change_view.hpp"
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QTimer>
+#include <QTabBar>
+#include <QTest>
 #include <QTreeView>
 #include <algorithm>
 #include <cassert>
@@ -43,7 +46,10 @@ void benchmarkSearch() {
     const size_t matches=(folders*1000+12)/13;
     std::cout<<folders*1000<<" files, "<<folders<<" folders\n";
     Progress progress;
+    QElapsedTimer ranking;
+    ranking.start();
     rankMetadata(r,progress,{});
+    std::cout<<"Ranking and tree construction  "<<ranking.elapsed()<<" ms\n";
     ItemFilter advanced=ItemModel::Files;
     advanced.advanced.upper={"4",3};
     advanced.advanced.modified=AdvancedFilters::Since;
@@ -82,6 +88,8 @@ void benchmarkSearch() {
         loop.exec();
         worker.join();
         assert(rows.roots.size()==matches && rows.apparentRoots.size()==rows.roots.size());
+        assert(rows.totals.files==matches && !rows.totals.folders && !rows.totals.covered);
+        assert(rows.totals.allocated && rows.totals.apparent);
         assert(std::ranges::is_sorted(rows.apparentRoots,[&](Id a,Id b){return r.largerFirst(a,b,SizeMetric::Apparent);}));
         assert(ticks>0 || duration<10);
         heartbeat();
@@ -92,6 +100,30 @@ void benchmarkSearch() {
         std::cout<<label<<"  "<<rows.roots.size()<<" matches  "
                  <<duration<<" ms  "<<ticks-1<<" timer ticks  "<<gap<<" ms max gap  "
                  <<usage.ru_maxrss<<" KiB peak RSS\n";
+    }
+    ItemModel list(nullptr);
+    list.setReport(&r,ItemModel::collect(r,{},ItemModel::Files,-1),false);
+    for (int column:{ItemModel::Name,ItemModel::Location,ItemModel::Type}) {
+        QEventLoop loop;
+        QTimer timer;
+        QElapsedTimer clock;
+        qint64 last=0,gap=0;
+        auto tick=[&]{
+            gap=std::max(gap,clock.elapsed()-last);
+            last=clock.elapsed();
+            if (!list.isSorting()) loop.quit();
+        };
+        QObject::connect(&timer,&QTimer::timeout,tick);
+        timer.setTimerType(Qt::PreciseTimer);
+        timer.start(5);
+        clock.start();
+        list.sortBy(column);
+        assert(list.isSorting());
+        loop.exec();
+        assert(list.sortColumn()==column && list.isAscending());
+        if (column==ItemModel::Name) assert(list.index(0,0).data().toString().startsWith("Archive-0-"));
+        std::cout<<"Sort "<<list.headerData(column,Qt::Horizontal,Qt::DisplayRole).toString().toStdString()
+                 <<"  "<<list.rowCount()<<" rows  "<<clock.elapsed()<<" ms  "<<gap<<" ms max timer gap\n";
     }
 }
 
@@ -158,7 +190,117 @@ void benchmarkChanges() {
              <<comparison.memory()/1024<<" KiB retained  "<<usage.ru_maxrss<<" KiB peak RSS\n";
 }
 
+// Check both sides of the large-sort boundary against the same ordering
+// used by direct lookups. Include equal sizes, unknowns and all eight bytes.
+static void sizeOrder() {
+    for (int count:{4095,4096,4097,12500}) {
+        Report r;
+        r.volumes={{33,"/fixture","/dev/test","ext4","/"}};
+        r.perVolume.resize(1);
+        const auto root=r.add("/fixture",none,0,0,Directory|Root,0,0);
+        std::vector<Id> expected;
+        for (int i=0;i<count;++i) {
+            const uint64_t sizes[]={0,4096,4096,1ULL<<32,1ULL<<56,unknownSize-1,unknownSize};
+            const auto length=count==4096?42:sizes[i%std::size(sizes)];
+            const auto flags=count!=4096 && i%23==0?Partial:0;
+            expected.push_back(r.add(std::to_string(i),root,0,count==4096?0:(i%11)*4096,flags,0,length));
+        }
+        Progress p;
+        rankMetadata(r,p,{});
+        for (auto metric:{SizeMetric::Allocated,SizeMetric::Apparent}) {
+            std::sort(expected.begin(),expected.end(),[&](Id a,Id b){return r.largerFirst(a,b,metric);});
+            assert((metric==SizeMetric::Allocated?r.order:r.apparentOrder)==expected);
+            assert(std::ranges::equal(r.siblings(r.items.size(),metric),expected));
+        }
+        for (Id i=0;i<r.order.size();++i) assert(r.positions[r.order[i]]==i);
+    }
+}
+
+static void sortDuringFiltering() {
+    auto r=synthetic(2,SortTask::threshold+5);
+    Progress p;
+    rankMetadata(r,p,{});
+    ItemModel items(nullptr);
+    items.setReport(&r);
+    items.filter({},ItemModel::Files,-1);
+    items.sortBy(ItemModel::Location);
+    items.sortBy(ItemModel::Name);
+    items.sortBy(ItemModel::Name);
+    assert(items.isSorting() && !items.isAscending());
+    items.filter("Archive-",ItemModel::Files,-1);
+    assert(QTest::qWaitFor([&]{return !items.isSorting();}));
+    assert(items.sortColumn()==ItemModel::Name && !items.isAscending());
+    const auto last=QString("Archive-%1-").arg(r.total.files-1);
+    assert(items.index(0,0).data().toString().startsWith(last));
+    for (Id row=0;row<Id(items.rowCount());++row) {
+        auto index=items.index(row,0);
+        assert(items.forNode(index.internalId())==index);
+    }
+    items.sortBy(ItemModel::Name);
+    items.sortBy(ItemModel::Size);
+    QApplication::processEvents();
+    assert(!items.isSorting() && items.sortColumn()==ItemModel::Size);
+    TreeModel tree(nullptr);
+    tree.setReport(&r);
+    const QPersistentModelIndex folder=tree.forNode(1);
+    const QPersistentModelIndex selected=tree.forNode(12);
+    tree.sortBy(TreeModel::Name);
+    assert(QTest::qWaitFor([&]{return !tree.isSorting();}));
+    assert(selected.parent()==folder && selected.row()==10 && tree.index(10,0,folder)==selected);
+    tree.sortBy(TreeModel::Name);
+    items.sortBy(ItemModel::Name);
+    tree.setReport(nullptr);
+    items.setReport(nullptr);
+    r={};
+    QApplication::processEvents();
+    assert(!items.rowCount() && !tree.rowCount() && !selected.isValid());
+}
+
+// Simulate a second click, a filter change and leaving Changes before
+// queued sort results are delivered. Only the last request may take effect.
+static void sortDuringComparison() {
+    auto r=synthetic(2,SortTask::threshold);
+    Progress p;
+    rankMetadata(r,p,{});
+    Comparison comparison;
+    assert(comparison.capture(r,{},p,{}));
+    r=synthetic(2,SortTask::threshold);
+    for (auto &entry:r.items) if (!entry.has(Directory)) entry.bytes+=4096;
+    rankMetadata(r,p,{});
+    comparison.compare(r,{},p,{});
+    assert(comparison.state==Comparison::Ready);
+    ChangeView view;
+    ChangeSelection files;
+    files.chosen=files.files=true;
+    view.setReport(&r,&comparison,files);
+    auto table=view.findChild<QTreeView*>("changeTable");
+    auto model=table->model();
+    assert(model->rowCount()==int(r.total.files));
+    const QPersistentModelIndex selected=model->index(15,0);
+    const auto name=selected.data();
+    table->setCurrentIndex(selected);
+    model->sort(1,Qt::AscendingOrder);
+    model->sort(0,Qt::AscendingOrder);
+    model->sort(0,Qt::DescendingOrder);
+    assert(QTest::qWaitFor([&]{return model->headerData(0,Qt::Horizontal)=="Name ↓";}));
+    assert(selected.data()==name && table->currentIndex()==selected);
+    assert(model->index(0,0).data().toString().startsWith(QString("Archive-%1-").arg(r.total.files-1)));
+    model->sort(0,Qt::AscendingOrder);
+    view.findChild<QTabBar*>("changeFilter")->setCurrentIndex(Comparison::Growth);
+    assert(QTest::qWaitFor([&]{return model->headerData(0,Qt::Horizontal)=="Name ↑";}));
+    assert(model->index(0,0).data().toString().startsWith("Archive-0-"));
+    model->sort(0,Qt::DescendingOrder);
+    view.setReport(nullptr,nullptr);
+    comparison={};
+    r={};
+    QApplication::processEvents();
+    assert(!model->rowCount() && !selected.isValid());
+}
+
 void checkLarge() {
+    sizeOrder();
+    sortDuringFiltering();
+    sortDuringComparison();
     auto r=synthetic(100,1000);
     Progress p;
     p.setPaused(true);

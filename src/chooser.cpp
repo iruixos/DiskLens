@@ -1,4 +1,5 @@
 #include "chooser.hpp"
+#include "column_table.hpp"
 #include "background.hpp"
 #include "desktop.hpp"
 #include "folders.hpp"
@@ -74,7 +75,7 @@ std::optional<Selection> chooseTarget(QWidget *parent,const std::function<Invent
     all->addStretch();
     auto selected=panel();
     selected->addWidget(note("Check a drive to select its mounts, or pick individual mount points."));
-    auto list=new QTreeWidget;
+    auto list=new ColumnTable;
     list->setObjectName("targetMounts");
     list->setHeaderLabels({"Drive / mount point","Format","Location"});
     list->header()->setSectionResizeMode(0,QHeaderView::Stretch);
@@ -255,18 +256,19 @@ std::optional<Selection> chooseTarget(QWidget *parent,const std::function<Invent
             auto key=qMakePair(driveName(v),v.external);
             auto &group=groups[key];
             if (!group) {
-                group=new QTreeWidgetItem(list,{key.first,{},v.external?"External":"Internal"});
+                group=new ColumnItem(list,{key.first,{},v.external?"External":"Internal"});
                 group->setData(0,Qt::UserRole,v.external);
                 group->setIcon(0,icon(Symbol::Disk,driveTint(v)));
                 group->setFlags(group->flags()|Qt::ItemIsAutoTristate|Qt::ItemIsUserCheckable);
                 group->setExpanded(true);
             }
-            auto row=new QTreeWidgetItem(group,{display(v.path),formatName(v)});
+            auto row=new ColumnItem(group,{display(v.path),formatName(v)});
             row->setToolTip(0,mountInfo(v));
             const auto &refs=active.target.mounts;
             row->setCheckState(0,std::find(refs.begin(),refs.end(),MountRef(v))!=refs.end()?Qt::Checked:Qt::Unchecked);
             rows.push_back(row);
         }
+        list->applyOrder();
         run->setEnabled(true);
         refresh();
         showLocation();

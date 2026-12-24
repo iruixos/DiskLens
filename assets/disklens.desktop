@@ -5,6 +5,7 @@ GenericName=Disk Usage Analyzer
 Comment=Find the largest files and directories on mounted drives
 Exec=disklens
 Icon=disklens
+StartupWMClass=disklens
 Terminal=false
 Categories=System;Filesystem;
 Keywords=storage;usage;disk;space;size;folders;

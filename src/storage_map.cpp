@@ -1,5 +1,6 @@
 #include "storage_map.hpp"
 #include "theme.hpp"
+#include "axi.hpp"
 #include <QAbstractListModel>
 #include <QBoxLayout>
 #include <QContextMenuEvent>
@@ -47,10 +48,12 @@ void MapLevel::load(const Report *next,bool snapshots,Id folder) {
         return;
     }
     const auto &r=*report;
-    if (parent!=none && (parent>=r.items.size()+r.volumes.size() || !branch(parent) ||
+    if (parent!=none && (parent>=r.items.size()+r.volumes.size() ||
+        (driveScope && !driveScope->contains(r,parent)) || !branch(parent) ||
         (parent>=r.items.size()?history:r.items[parent].has(InSnapshot)!=history))) parent=none;
     if (parent==none && !history) {
         for (Id i=0;i<r.volumes.size();++i) {
+            if (driveScope && !driveScope->includes(i)) continue;
             const auto &mount=r.perVolume[i];
             if (!mount.visited || mount.alias) continue;
             rows.push_back(Id(r.items.size()+i));
@@ -62,11 +65,14 @@ void MapLevel::load(const Report *next,bool snapshots,Id folder) {
     }
     uint64_t listed=0;
     if (parent==none) {
-        for (const auto &mount:r.perVolume) {
+        for (Id i=0;i<r.perVolume.size();++i) {
+            if (driveScope && !driveScope->includes(i)) continue;
+            const auto &mount=r.perVolume[i];
             total+=mount.snapshotBytes;
             measured|=mount.snapshotsIncluded || mount.snapshotBytes;
         }
         for (Id id:r.snapshotRoots) {
+            if (driveScope && !driveScope->contains(r,id)) continue;
             rows.push_back(id);
             listed+=size(id);
         }
@@ -212,7 +218,10 @@ public:
         p->setClipRect(area);
         p->fillRect(area,selected?colors.selection:
             (opt.state&QStyle::State_MouseOver || view.hovered==index.row())?colors.raised:colors.panel);
-        if (selected || view.hovered==index.row()) p->fillRect(area.left(),area.top()+4,3,area.height()-8,accent);
+        if (selected || view.hovered==index.row()) {
+            const auto stripe=selected && theme::current()==Theme::Skyline?colors.accent:accent;
+            p->fillRect(area.left(),area.top()+4,3,area.height()-8,stripe);
+        }
         paintSymbol(*p,symbol(level,id),accent,area.left()+11,area.top()+7,16);
         auto text=area.adjusted(34,4,-11,-4);
         p->setFont(face(opt.font,13,QFont::DemiBold));
@@ -227,7 +236,7 @@ public:
             p->setPen(colors.secondary);
             p->drawText(text,Qt::AlignBottom|Qt::AlignRight,share(level.size(id),level.total));
         } else p->drawText(text,Qt::AlignBottom|Qt::AlignLeft,"Size unavailable");
-        p->setPen(colors.line);
+        p->setPen(QPen(colors.line,theme::developer()?axi::hairline:1));
         p->drawLine(area.bottomLeft(),area.bottomRight());
         if (opt.state&QStyle::State_HasFocus) {
             p->setPen(colors.gold);
@@ -254,6 +263,7 @@ class StorageMap::Canvas final : public QWidget {
     int hover=-1;
     QPixmap background;
     Theme cachedTheme=Theme::Count;
+    QColor cachedAccent;
     SizeFormat cachedFormat;
     QFont cachedFont;
     QPointF cachedOrigin;
@@ -380,8 +390,17 @@ class StorageMap::Canvas final : public QWidget {
     void focusOutEvent(QFocusEvent *) override {update();}
     // Preview only direct children within a folder's tile. Limit the lookup
     // even if an exceptionally wide folder begins with many excluded links.
-    void preview(QPainter &p,Id node,QRectF area,QColor tint) const {
+    void preview(QPainter &p,Id node,QRectF area,QColor text,QColor detail) const {
         const auto &level=view.level;
+        const bool skyline=theme::current()==Theme::Skyline;
+        const bool developer=theme::developer();
+        // "Other" is drawn on the parent tile. Only the child bands
+        // have their own dark background and therefore need light ink.
+        const auto remainderInk=detail;
+        if (developer) {
+            text=colors.ink;
+            detail=colors.secondary;
+        }
         const auto &r=*level.report;
         if (node+1>=r.starts.size() || area.width()<70 || area.height()<24) return;
         const auto total=level.size(node);
@@ -399,32 +418,34 @@ class StorageMap::Canvas final : public QWidget {
             auto band=QRectF(area.left(),y,area.width(),h-2);
             y+=h;
             p.setPen(Qt::NoPen);
-            auto shade=colors.page;
-            shade.setAlpha(n++%2?56:91);
+            auto shade=skyline?colors.panel:colors.page;
+            if (developer) shade=n%2?colors.panel:colors.page;
+            else shade.setAlpha(skyline?(n%2?20:48):(n%2?56:91));
+            ++n;
             p.setBrush(shade);
-            p.drawRoundedRect(band,4,4);
+            p.drawRoundedRect(band,theme::radius(4),theme::radius(4));
             if (h<21) continue;
             p.setFont(face(font(),12,QFont::Medium));
             auto label=band.adjusted(8,0,-8,0);
             if (area.width()>=128) {
-                paintSymbol(p,symbol(level,child),color(level,child),int(label.left()),int(label.center().y())-7,14);
+                paintSymbol(p,symbol(level,child),skyline || developer?text:color(level,child),int(label.left()),int(label.center().y())-7,14);
                 label.setLeft(label.left()+19);
             }
-            p.setPen(colors.ink);
+            p.setPen(text);
             const auto size=amount(e.bytes,view.format);
             const int needed=p.fontMetrics().horizontalAdvance(size)+12;
             if (label.width()>needed+96) {
-                p.setPen(theme::mix(tint,colors.ink,.44));
+                p.setPen(detail);
                 p.drawText(label,Qt::AlignVCenter|Qt::AlignRight,size);
                 label.setRight(label.right()-needed);
-                p.setPen(colors.ink);
+                p.setPen(text);
             }
             p.drawText(label,Qt::AlignVCenter|Qt::AlignLeft,
                        p.fontMetrics().elidedText(level.name(child),Qt::ElideMiddle,int(label.width())));
         }
         if (n && area.bottom()-y>23) {
             p.setFont(face(font(),12));
-            p.setPen(theme::mix(tint,colors.ink,.44));
+            p.setPen(remainderInk);
             p.drawText(QRectF(area.left(),y,area.width(),area.bottom()-y),Qt::AlignCenter,"Other");
         }
     }
@@ -437,26 +458,58 @@ class StorageMap::Canvas final : public QWidget {
         const auto id=level.rows[range.first];
         const bool group=range.group();
         const bool folder=level.branch(id);
-        const QColor ink=group?colors.snapshot:color(level,id);
-        const auto base=colors.mapTiles[tile.tone];
+        const bool developer=theme::developer();
+        const auto base=developer && active?colors.accent:colors.mapTiles[tile.tone];
+        const bool skyline=theme::current()==Theme::Skyline;
+        const auto label=developer?(active?axi::outline:axi::tileText(base)):
+                         skyline?theme::skyline::tileText(colors,base):colors.ink;
+        const auto ink=skyline || developer?label:group?colors.snapshot:color(level,id);
+        const auto detail=skyline || developer?label:theme::mix(ink,colors.ink,.44);
         p.save();
         p.setClipRect(cell);
         QLinearGradient fill(cell.topLeft(),cell.bottomRight());
-        fill.setColorAt(0,base);
-        fill.setColorAt(1,theme::mix(base,colors.page,active?.1:.35));
-        auto border=theme::current()==Theme::Contrast?ink:theme::mix(base,ink,.51);
-        if (active) border=hasFocus()?colors.gold:theme::mix(ink,colors.ink,.45);
-        const auto stroke=active?2.25:1.;
+        QColor border;
+        if (developer) {
+            border=active && hasFocus()?colors.ink:axi::outline;
+        } else if (skyline) {
+            // One sharp face parallel to the header, even on narrow tiles.
+            // Keep most of the tile at the exact swatch colour.
+            const QPointF normal(.8660254,.5);
+            fill.setFinalStop(cell.topLeft()+normal*QPointF::dotProduct(cell.bottomRight()-cell.topLeft(),normal));
+            fill.setColorAt(.71,base);
+            fill.setColorAt(.714,theme::mix(base,label==colors.ink?colors.panel:colors.ink,.10));
+            border=active?colors.ink:base;
+        } else {
+            fill.setColorAt(0,base);
+            fill.setColorAt(1,theme::mix(base,colors.page,active?.1:.35));
+            border=theme::current()==Theme::Contrast?ink:theme::mix(base,ink,.51);
+            if (active) border=theme::mix(ink,colors.ink,.45);
+        }
+        if (!skyline && !developer && active && hasFocus()) border=colors.gold;
+        const auto stroke=developer?axi::hairline:active?(skyline?4.:2.25):1.;
         p.setPen(QPen(border,stroke));
-        p.setBrush(fill);
-        auto radius=qMin(8.,qMin(cell.width(),cell.height())/4);
+        p.setBrush(developer?QBrush(base):QBrush(fill));
+        auto radius=theme::radius(qMin(8.,qMin(cell.width(),cell.height())/4));
         const auto inset=stroke/2;
         p.drawRoundedRect(cell.adjusted(inset,inset,-inset,-inset),radius,radius);
+        if (developer && active && qMin(cell.width(),cell.height())>12) {
+            // A second edge keeps the selection visible even when the
+            // user's exact highlight is itself one of the map neutrals.
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(axi::outline,axi::hairline));
+            p.drawRect(cell.adjusted(5,5,-5,-5));
+        } else if (skyline && active && qMin(cell.width(),cell.height())>9) {
+            // The light inset remains visible even on a navy tile. Dashes
+            // distinguish keyboard focus without relying on a third colour.
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(colors.panel,1.5,hasFocus()?Qt::DashLine:Qt::SolidLine));
+            p.drawRoundedRect(cell.adjusted(2.5,2.5,-2.5,-2.5),radius,radius);
+        }
         if (cell.width()>=22 && cell.width()<66 && cell.height()>82) {
             p.translate(cell.left(),cell.bottom());
             p.rotate(-90);
             p.setFont(face(font(),12,QFont::DemiBold));
-            p.setPen(colors.ink);
+            p.setPen(label);
             auto title=group?number(range.end-range.first)+" items":level.name(id);
             p.drawText(QRectF(6,0,cell.height()-12,cell.width()),Qt::AlignCenter,
                        p.fontMetrics().elidedText(title,Qt::ElideMiddle,int(cell.height())-12));
@@ -473,13 +526,14 @@ class StorageMap::Canvas final : public QWidget {
             }
             if (large && (folder || group))
                 paintSymbol(p,Symbol::Chevron,ink,int(text.right())-14,int(text.top())+3,16);
-            p.setPen(colors.ink);
+            p.setPen(label);
             p.setFont(face(font(),large?16:13,QFont::DemiBold));
             p.drawText(QRectF(text.left(),text.top(),text.width(),h),Qt::AlignVCenter,
                 p.fontMetrics().elidedText(title,Qt::ElideMiddle,qMax(0,int(text.width())-(large && (folder||group)?18:0))));
             if (!group && folder && cell.height()>=106)
-                preview(p,id,cell.adjusted(7,pad+h+7,-7,-pad-24),ink);
+                preview(p,id,cell.adjusted(7,pad+h+7,-7,-pad-24),label,detail);
             if (text.height()>=h+18) {
+                if (skyline || developer) p.setPen(label);
                 p.setFont(face(font(),large?14:12,QFont::Medium));
                 const QString size=amount(range.bytes,view.format);
                 const QString fraction=share(range.bytes,level.total);
@@ -487,7 +541,7 @@ class StorageMap::Canvas final : public QWidget {
                 if (p.fontMetrics().horizontalAdvance(size)<=box.width())
                     p.drawText(box,Qt::AlignVCenter|Qt::AlignLeft,size);
                 if (p.fontMetrics().horizontalAdvance(size+"    "+fraction)<box.width()) {
-                    p.setPen(theme::mix(ink,colors.ink,.44));
+                    p.setPen(detail);
                     p.drawText(box,Qt::AlignVCenter|Qt::AlignRight,fraction);
                 }
             }
@@ -507,7 +561,7 @@ class StorageMap::Canvas final : public QWidget {
             background={};
             return false;
         }
-        if (background.isNull() || cachedTheme!=theme::current() ||
+        if (background.isNull() || cachedTheme!=theme::current() || cachedAccent!=colors.accent ||
             cachedFormat!=view.format || cachedFont!=font() || cachedOrigin!=origin ||
             background.size()!=pixels || background.devicePixelRatio()!=dpr) {
             background=QPixmap(pixels);
@@ -520,6 +574,7 @@ class StorageMap::Canvas final : public QWidget {
             base.setRenderHint(QPainter::Antialiasing);
             for (int i=0;i<int(tiles.size());++i) paintTile(base,i,false);
             cachedTheme=theme::current();
+            cachedAccent=colors.accent;
             cachedFormat=view.format;
             cachedFont=font();
             cachedOrigin=origin;
@@ -533,7 +588,7 @@ class StorageMap::Canvas final : public QWidget {
         if (tiles.empty()) {
             p.setPen(colors.border);
             p.setBrush(colors.panel);
-            p.drawRoundedRect(rect().adjusted(1,1,-1,-1),12,12);
+            p.drawRoundedRect(rect().adjusted(1,1,-1,-1),theme::radius(12),theme::radius(12));
             p.setPen(colors.secondary);
             const auto r=view.level.report;
             auto msg=!r?QString("Start a scan to explore storage."):r->totalsOnly()?QString("Stopped · Only totals are available."):
@@ -669,7 +724,7 @@ StorageMap::StorageMap() {
         if (!current) return;
         const Position previous{parentId(),currentId()};
         const auto next=otherScope.value_or(Position{none,none});
-        setReport(current,format,otherScope.has_value(),index==1,next.folder,next.selection);
+        setReport(current,format,otherScope.has_value(),index==1,next.folder,next.selection,level.driveScope);
         otherScope=previous;
     });
     connect(back,&QPushButton::clicked,this,&StorageMap::goBack);
@@ -743,11 +798,20 @@ bool StorageMap::eventFilter(QObject *object,QEvent *event) {
     return QWidget::eventFilter(object,event);
 }
 
-void StorageMap::setReport(const Report *report,SizeFormat sizes,bool restore,bool history,Id root,Id selected) {
-    if (!report || report!=(deferred?deferred:level.report)) otherScope.reset();
+void StorageMap::setReport(const Report *report,SizeFormat sizes,bool restore,bool history,Id root,Id selected,
+                           DriveFilter drives) {
+    if (!report || report!=(deferred?deferred:level.report) || drives!=level.driveScope) otherScope.reset();
+    level.driveScope=report?drives:nullptr;
+    if (drives && report) {
+        if (root!=none && !drives->contains(*report,root)) {
+            root=selected=none;
+            restore=false;
+        }
+        if (!drives->contains(*report,selected)) selected=none;
+    }
     format=sizes;
-    const bool hasSnapshots=report && std::any_of(report->perVolume.begin(),report->perVolume.end(),
-        [](const MountTotals &m){return m.snapshotsIncluded>0 || m.snapshotBytes>0;});
+    const bool hasSnapshots=report && (drives?drives->snapshots:std::any_of(report->perVolume.begin(),report->perVolume.end(),
+        [](const MountTotals &m){return m.snapshotsIncluded>0 || m.snapshotBytes>0;}));
     if (history && !hasSnapshots) {
         // A rescan without snapshots cannot reuse a snapshot selection.
         history=false;
@@ -762,8 +826,10 @@ void StorageMap::setReport(const Report *report,SizeFormat sizes,bool restore,bo
             "No snapshot entries in this report. Include snapshots on the next scan to look for them.");
     }
     // A single filesystem would otherwise fill the whole map with one tile.
-    if (report && !restore && !history && report->volumes.size()==1 &&
-        report->perVolume[0].visited && !report->perVolume[0].alias) root=Id(report->items.size());
+    if (report && !restore && !history && (drives?drives->mounts.size():report->volumes.size())==1) {
+        const auto i=drives?drives->mounts.front():0;
+        if (report->perVolume[i].visited && !report->perVolume[i].alias) root=Id(report->items.size()+i);
+    }
     // Don't allocate a second list of a large folder's IDs for users who
     // never open the map. Always detach the previous model immediately.
     deferred=isVisible()?nullptr:report;
@@ -780,10 +846,10 @@ void StorageMap::setReport(const Report *report,SizeFormat sizes,bool restore,bo
 }
 void StorageMap::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
-    if (deferred) setReport(deferred,format,true,level.history,deferredFolder,deferredSelection);
+    if (deferred) setReport(deferred,format,true,level.history,deferredFolder,deferredSelection,level.driveScope);
 }
 void StorageMap::load(bool history,Id parent,Id selected) {
-    setReport(level.report,format,true,history,parent,selected);
+    setReport(level.report,format,true,history,parent,selected,level.driveScope);
 }
 void StorageMap::setFormat(SizeFormat sizes) {
     if (format==sizes) return;
@@ -814,7 +880,7 @@ void StorageMap::breadcrumbs() {
                      unavailable?QString("Size unavailable"):QString());
     summary->setToolTip(level.measured?number(level.total)+" bytes in this level":QString());
     count->setText("Contents  ·  "+number(level.rows.size()));
-    const QString root=level.history?"Snapshots":"All mounts";
+    const QString root=level.history?"Snapshots":level.driveScope?"Visible mounts":"All mounts";
     auto link=[](Id id,QString name){
         return "<a href=\""+QString::number(id)+"\" style=\"color:"+colors.link.name()+"\">"+
                name.toHtmlEscaped()+"</a>";
@@ -853,13 +919,13 @@ void StorageMap::breadcrumbs() {
     if (r->totalsOnly()) notes<<"Stopped · Totals only";
     else {
         if (r->snapshotInfoUnavailable) notes<<"Snapshots uncertain";
-        if (r->stopped || r->total.skipped) notes<<"Partial results";
-        if (r->condensed()) notes<<"Condensed list";
+        if (r->stopped || (level.driveScope?level.driveScope->summary.counts.skipped:r->total.skipped)) notes<<"Partial results";
+        if (level.driveScope?level.driveScope->condensed:r->condensed()) notes<<"Condensed list";
         notes<<(level.history?"Snapshot references can share blocks.":"Shared blocks can repeat.");
         notes<<"Select a folder to zoom in. Backspace goes up.";
     }
     hint->setText(notes.join("  ·  "));
-    theme::tone(hint,r->snapshotInfoUnavailable || r->stopped || r->total.skipped?"warning":"");
+    theme::tone(hint,(level.driveScope?level.driveScope->partial:r->partialTarget())?"warning":"");
     hint->setToolTip(hint->text());
 }
 

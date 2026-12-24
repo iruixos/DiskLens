@@ -73,6 +73,7 @@ def stage(appdir, version):
         entry.write(f"X-AppImage-Version={version}\n")
     copy(ROOT / "assets/disklens.svg", prefix / "share/icons/hicolor/scalable/apps/disklens.svg")
     copy(ROOT / "assets/LICENSE-iruixos.txt", prefix / "share/licenses/disklens/LICENSE-iruixos.txt")
+    copy(ROOT / "assets/licenses/Axi.txt", prefix / "share/licenses/disklens/Axi.txt")
     copy(ROOT / "LICENSE", prefix / "share/licenses/disklens/LICENSE")
     for path in DOCUMENTATION:
         copy(ROOT / path, prefix / "share/doc/disklens" / path)

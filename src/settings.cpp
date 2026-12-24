@@ -1,18 +1,15 @@
 #include "settings.hpp"
+#include "axi.hpp"
 #include "background.hpp"
 #include "desktop.hpp"
-#include "installation.hpp"
 #include "header.hpp"
+#include "installation.hpp"
+#include "theme_picker.hpp"
 #include "profile.hpp"
 #include "scandial.hpp"
 #include "theme.hpp"
 #include "window.hpp"
 #include <QApplication>
-#include <QButtonGroup>
-#include <QKeyEvent>
-#include <QPainter>
-#include <QPainterPath>
-#include <QRadioButton>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -97,7 +94,8 @@ QComboBox *choice(QVBoxLayout *box,const char *id,const QString &title,const QSt
 }
 
 // Reuse the live dial and its visibility-aware clock. No scanner is started.
-QWidget *indicatorPreview(QComboBox *style,QCheckBox *reduced,QButtonGroup *themes) {
+QWidget *indicatorPreview(QComboBox *style,QCheckBox *reduced,ThemePicker *themes,
+                          QLabel *themeName,QLabel *thumbnail) {
     auto preview=new QStackedWidget;
     // Give the full indicator name priority in the narrow Settings layout.
     preview->setFixedHeight(92);
@@ -132,98 +130,14 @@ QWidget *indicatorPreview(QComboBox *style,QCheckBox *reduced,QButtonGroup *them
     };
     QObject::connect(style,&QComboBox::currentIndexChanged,preview,refresh);
     QObject::connect(reduced,&QCheckBox::toggled,preview,refresh);
-    QObject::connect(themes,&QButtonGroup::idToggled,preview,[refresh](int,bool checked){
-        if (checked) refresh();
-    });
+    // The dial keeps a copy of the logo. Rebuild it on a colour change too.
+    themes->onPreview=[=] {
+        themeName->setText(colors.name);
+        thumbnail->setPixmap(themePreview(theme::current(),thumbnail->size(),thumbnail->devicePixelRatioF()));
+        refresh();
+    };
     refresh();
     return preview;
-}
-
-// Use real radio buttons for focus traversal, accessibility and the checked
-// state. The preview image is decorative. Each choice has a readable label.
-class ThemeChoice final : public QRadioButton {
-    Theme id;
-    QPixmap sample;
-    bool hitButton(const QPoint &point) const override {return rect().contains(point);}
-    void keyPressEvent(QKeyEvent *event) override {
-        int index=int(id);
-        switch (event->key()) {
-        case Qt::Key_Home: index=0;break;
-        case Qt::Key_End: index=group()->buttons().size()-1;break;
-        case Qt::Key_Left: --index;break;
-        case Qt::Key_Right: ++index;break;
-        default: QRadioButton::keyPressEvent(event);return;
-        }
-        if (auto next=group()->button(index)) {
-            next->setFocus(Qt::TabFocusReason);
-            next->click();
-        }
-    }
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        const auto frame=QRectF(rect()).adjusted(1,1,-1,-1);
-        QPainterPath path;
-        path.addRoundedRect(frame,9,9);
-        p.setClipPath(path);
-        p.fillRect(rect(),isChecked()?colors.selection:colors.raised);
-        QSize art(width(),height()-26);
-        if (sample.size()!=art*devicePixelRatioF() || sample.devicePixelRatio()!=devicePixelRatioF())
-            sample=themePreview(id,art,devicePixelRatioF());
-        p.drawPixmap(0,0,sample);
-        if (isChecked()) {
-            p.setPen(QPen(colors.page,1.4));
-            p.setBrush(colors.link);
-            p.drawEllipse(QPointF(16,16),9,9);
-            p.setPen(QPen(colors.page,2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-            p.drawPolyline(QPolygonF{{12,16},{15,19},{20,13}});
-        }
-        auto face=font();
-        face.setWeight(isChecked()?QFont::DemiBold:QFont::Medium);
-        face.setUnderline(hasFocus());
-        int px=13;
-        do {face.setPixelSize(px--);} while (px>=11 && QFontMetrics(face).horizontalAdvance(text())>width()-6);
-        p.setFont(face);
-        p.setPen(colors.ink);
-        p.drawText(0,height()-27,width(),26,Qt::AlignCenter,text());
-        p.setClipping(false);
-        p.setBrush(Qt::NoBrush);
-        const auto edge=hasFocus()?colors.warning:isChecked() || underMouse()?colors.link:colors.control;
-        p.setPen(QPen(edge,hasFocus() || isChecked()?2.:1.));
-        p.drawPath(path);
-    }
-public:
-    explicit ThemeChoice(Theme id):QRadioButton(theme::palette(id).name),id(id) {
-        setObjectName("theme"+QString::number(int(id)));
-        setAccessibleName(text());
-        setAccessibleDescription("Theme preview. Use the arrow keys to choose a theme. Cancel restores the previous theme.");
-        setCursor(Qt::PointingHandCursor);
-        setFixedHeight(63);
-        setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
-    }
-};
-
-QButtonGroup *themePicker(QVBoxLayout *page) {
-    auto group=new QButtonGroup(page);
-    group->setObjectName("themePicker");
-    auto grid=new QVBoxLayout;
-    grid->setSpacing(8);
-    page->addLayout(grid);
-    QHBoxLayout *row=nullptr;
-    for (int i=0;i<int(Theme::Count);++i) {
-        if (i==0 || i==3) {
-            row=new QHBoxLayout;
-            row->setSpacing(8);
-            grid->addLayout(row);
-        }
-        auto button=new ThemeChoice(Theme(i));
-        group->addButton(button,i);
-        row->addWidget(button,1);
-    }
-    QObject::connect(group,&QButtonGroup::idToggled,group,[](int id,bool checked){
-        if (checked) theme::apply(Theme(id));
-    });
-    return group;
 }
 
 void licences(QWidget *owner) {
@@ -240,6 +154,7 @@ void licences(QWidget *owner) {
     notices->addItem("Qt, bundled libraries and source code",":/licenses/Libraries.txt");
     notices->addItem("GNU Lesser General Public License  ·  v3",":/licenses/LGPL-3");
     notices->addItem("GNU General Public License  ·  v3",":/licenses/GPL-3");
+    notices->addItem("Axi design and icons",":/licenses/Axi.txt");
     for (auto name:QDir(":/runtime").entryList(QDir::Files))
         notices->addItem("AppImage runtime  ·  "+name,":/runtime/"+name);
     layout->addWidget(notices);
@@ -252,8 +167,12 @@ void licences(QWidget *owner) {
         QString body=file.open(QIODevice::ReadOnly)?QString::fromUtf8(file.readAll()):"Notice unavailable.";
         if (file.fileName()==":/licenses/Libraries.txt") {
             const QString revision=packageRevision>1?QString("-r%1").arg(packageRevision):QString{};
-            body+=QString("\nhttps://github.com/iruixos/DiskLens/releases/tag/release-%1%2\n"
-                          "DiskLens-%1-source.zip\nDiskLens-%1-third-party-sources.tar\n").arg(version,revision);
+            // Match packaging/updater/releases.py for numbered beta tags.
+            const auto build=QString::fromLatin1(version);
+            const auto tag=build.contains("beta")?"beta-"+QString(build).replace("beta","-"):
+                           "release-"+QString(build).replace("rc","-rc");
+            body+=QString("\nhttps://github.com/iruixos/DiskLens/releases/tag/%1%2\n"
+                          "DiskLens-%3-source.zip\nDiskLens-%3-third-party-sources.tar\n").arg(tag,revision,build);
         }
         viewer->setPlainText(body);
         viewer->moveCursor(QTextCursor::Start);
@@ -308,7 +227,7 @@ std::optional<SettingsEdit> editSettings(QWidget *parent,Settings initial,Deskto
     auto pages=new QStackedWidget;
     body->addWidget(pages,1);
     auto page=[&](const QString &title,Symbol symbol,const QString &summary) {
-        sections->addItem(new QListWidgetItem(icon(symbol,&Palette::link),title));
+        sections->addItem(new QListWidgetItem(navigationIcon(symbol,&Palette::link),title));
         auto area=new QScrollArea;
         area->setFrameShape(QFrame::NoFrame);
         area->setWidgetResizable(true);
@@ -327,9 +246,29 @@ std::optional<SettingsEdit> editSettings(QWidget *parent,Settings initial,Deskto
         return layout;
     };
 
-    auto appearance=page("Appearance",Symbol::Settings,"Preview a theme and scan indicator. Cancel discards changes.");
-    appearance->setSpacing(11);
-    auto themes=themePicker(appearance);
+    auto appearance=page("Appearance",Symbol::Settings,"Choose a theme, progress indicator and interface size.");
+    auto themesPage=page("Themes",Symbol::Themes,"Preview a theme across the app. Cancel restores your previous colours.");
+    themesPage->setSpacing(8);
+    auto themes=new ThemePicker;
+    themesPage->addWidget(themes);
+    auto current=new QHBoxLayout;
+    current->setSpacing(16);
+    card(appearance)->addLayout(current);
+    auto thumbnail=new QLabel;
+    thumbnail->setFixedSize(92,44);
+    current->addWidget(thumbnail);
+    auto caption=new QVBoxLayout;
+    caption->setSpacing(3);
+    caption->addWidget(text("Current theme"));
+    auto themeName=text({},"profileCaption");
+    caption->addWidget(themeName);
+    current->addLayout(caption,1);
+    auto browse=button("browseThemes","Browse themes…");
+    current->addWidget(browse);
+    QObject::connect(browse,&QPushButton::clicked,&dialog,[=]{
+        sections->setCurrentRow(1);
+        themes->setFocus(Qt::TabFocusReason);
+    });
     auto row=new QHBoxLayout;
     row->setSpacing(16);
     card(appearance)->addLayout(row);
@@ -341,7 +280,8 @@ std::optional<SettingsEdit> editSettings(QWidget *parent,Settings initial,Deskto
     style->setSizePolicy(QSizePolicy::Minimum,QSizePolicy::Fixed);
     auto reduced=check(look,"reducedMotion","Reduce motion",
                        "Keep the indicator and footer still. Live readings continue.");
-    row->addWidget(indicatorPreview(style,reduced,themes));
+    QObject::connect(reduced,&QCheckBox::toggled,&dialog,axi::setReducedMotion);
+    row->addWidget(indicatorPreview(style,reduced,themes,themeName,thumbnail));
     row->addLayout(look,1);
     auto sizing=card(appearance);
     auto scale=choice(sizing,"uiScale","Interface size",{});
@@ -499,7 +439,7 @@ std::optional<SettingsEdit> editSettings(QWidget *parent,Settings initial,Deskto
     actions->addWidget(save);
     outer->addWidget(footer);
     auto populate=[&](const Settings &v) {
-        themes->button(int(v.theme))->setChecked(true);
+        themes->select(v);
         style->setCurrentIndex(int(v.indicator));
         reduced->setChecked(v.reducedMotion);
         scale->setCurrentIndex(scale->findData(v.scale));
@@ -533,11 +473,12 @@ std::optional<SettingsEdit> editSettings(QWidget *parent,Settings initial,Deskto
     QObject::connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
     QObject::connect(save,&QPushButton::clicked,&dialog,&QDialog::accept);
     if (dialog.exec()!=QDialog::Accepted) {
-        theme::apply(initial.theme);
+        axi::setReducedMotion(initial.reducedMotion);
+        theme::apply(initial.theme,initial.highlight);
         return {};
     }
     auto &v=edit.values;
-    v.theme=Theme(themes->checkedId());
+    themes->copyTo(v);
     v.indicator=Indicator(style->currentIndex());
     v.reducedMotion=reduced->isChecked();
     v.scale=scale->isEnabled()?scale->currentData().toInt():100;

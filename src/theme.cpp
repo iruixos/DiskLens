@@ -1,11 +1,16 @@
 #include "theme.hpp"
 #include "widgets.hpp"
+#include "axi.hpp"
+#include <QPushButton>
+#include <QFrame>
 #include <QApplication>
 #include <QPainter>
 #include <QPalette>
 #include <QProxyStyle>
+#include <QRegularExpression>
 #include <QStyleOption>
 #include <QWidget>
+#include <cmath>
 
 namespace lens {
 namespace {
@@ -72,17 +77,90 @@ const Palette palettes[]={
         "#12603d","#923804","#a3192a","#775000",
         "#937789",
         {"#be185b","#bc4a0d","#6746be","#9c6200","#087465","#255daf","#9b359c","#24753a","#b43237","#007896","#596a0c","#6e6070"},
-        {"#fabedb","#c8b5ed","#ffdaad","#a9cefa","#eea9a6","#a5e1d8"}}
+        {"#fabedb","#c8b5ed","#ffdaad","#a9cefa","#eea9a6","#a5e1d8"}},
+    {"Atlas",
+        "#f6f2e6","#fffdf6","#ede7d7","#d8d0b9","#c7bfa7","#d8e6d5",
+        "#192e29","#344b42","#465b52",
+        "#0c5149","#176353","#a0411b",
+        "#004f4b","#92401e","#215736","#65437e",
+        "#12603c","#824205","#9f2737","#734010",
+        "#897c68",
+        {"#006c5e","#ac4828","#5853a0","#905f00","#28734c","#285e94","#993364","#546823","#a42e35","#006685","#76620a","#62675f"},
+        {"#abd6bd","#f6bd9d","#b1cada","#ead793","#c6bcda","#cddba3"}},
+    {"Aurora",
+        "#07111f","#101e31","#1a2e44","#273e55","#36516b","#144c53",
+        "#f2fffd","#c9e4ec","#abcbd5",
+        "#42f1a6","#55e2e9","#c195ff",
+        "#91f6ce","#a5dffd","#b7ecd7","#e4c8ff",
+        "#98f1b1","#ffc283","#ffa1a7","#ffdb84",
+        "#698e9f",
+        {"#48edb7","#8ecafa","#b08df5","#ffcb81","#9ae4e1","#63d4ff","#eb90d0","#a3e479","#fc929d","#78dae4","#d6df91","#a3bdd8"},
+        {"#0e6757","#333368","#615089","#114262","#265f84","#4f2c59"}},
+    {"Graphite",
+        "#101113","#1a1c1f","#27292d","#393b3f","#55585e","#393e29",
+        "#fafbf9","#d4d8d9","#bbc0c7",
+        "#d4f84c","#e7fa6e","#ffee95",
+        "#e4f693","#ccd6e7","#faf3b5","#d5c6ff",
+        "#99e7b9","#ffc787","#ff9598","#ffea76",
+        "#93999e",
+        {"#e2f958","#a2c2f7","#efb592","#99d9c4","#d4b3f0","#f7d993","#ccbef9","#98e8b7","#f99baf","#70d6f8","#e3d490","#a8b4c0"},
+        {"#565f32","#293b65","#6b5041","#55325a","#24605a","#3d4144"}},
+    {"Sea Glass",
+        "#f1fafc","#fcffff","#e3f2f6","#c1dce5","#accfd7","#c8e9ef",
+        "#102b3d","#20465b","#375568",
+        "#006474","#006092","#3545a0",
+        "#005878","#214b98","#006051","#533782",
+        "#06603c","#853d06","#a01b3c","#754108",
+        "#658691",
+        {"#007983","#32579d","#7841b4","#99520c","#0a7146","#40669a","#9a3073","#447523","#a32944","#006895","#72641b","#5e7079"},
+        {"#96e0d0","#b4c8f5","#d2e8a5","#9cdbf0","#e2c0f1","#bceee9"}},
+    axi::palette(defaultHighlight),
+    {"Skyline",
+        "#f7fbff","#ffffff","#eaf5ff","#c3d8e8","#b2cce4","#cceaff",
+        "#060c1c","#173259","#354d68",
+        "#e41003","#dc0c02","#d90802",
+        "#0048cb","#003db5","#005294",theme::skyline::navy,
+        "#006334","#854000","#940306","#7b3b00",
+        "#486887",
+        {"#0046cf","#bf1400","#183687","#994600","#005b8f","#00529f","#1a1f7b","#00712d","#cc1300","#007078","#806200","#384457"},
+        {theme::skyline::blue,theme::skyline::yellow,theme::skyline::red,
+         theme::skyline::navy,theme::skyline::green,theme::skyline::cyan}},
 };
 static_assert(std::size(palettes)==size_t(Theme::Count));
 Palette active=palettes[0];
 Theme selected=Theme::Count;
+unsigned currentHighlight=defaultHighlight;
+
+Palette developerColors=palettes[int(Theme::Developer)];
 
 // Keep native checkbox semantics and let Qt lay out the indicator. The tick
 // and partial state must be legible on light backgrounds too.
 class ThemeStyle final : public QProxyStyle {
 public:
     ThemeStyle():QProxyStyle("Fusion") {}
+    // Qt stylesheets have no offset shadow. Intercept only the paint of
+    // these standard controls, retaining their layout and input behaviour.
+    void polish(QWidget *widget) override {
+        QProxyStyle::polish(widget);
+        const auto &name=widget->objectName();
+        if (theme::developer() && (qobject_cast<QPushButton*>(widget) ||
+            (qobject_cast<QFrame*>(widget) && (name=="card" || name=="mapSide" || name=="helperNotice"))))
+            widget->installEventFilter(this);
+    }
+    void unpolish(QWidget *widget) override {
+        widget->removeEventFilter(this);
+        QProxyStyle::unpolish(widget);
+    }
+    bool eventFilter(QObject *object,QEvent *event) override {
+        if (event->type()!=QEvent::Paint || !theme::developer())
+            return QProxyStyle::eventFilter(object,event);
+        if (auto button=qobject_cast<QPushButton*>(object)) axi::button(*button,*baseStyle());
+        else if (auto frame=qobject_cast<QFrame*>(object)) {
+            QPainter p(frame);
+            axi::panel(p,frame->rect());
+        } else return false;
+        return true;
+    }
     void drawPrimitive(PrimitiveElement element,const QStyleOption *opt,QPainter *p,
                        const QWidget *widget=nullptr) const override {
         if (element!=PE_IndicatorCheckBox && element!=PE_IndicatorItemViewItemCheck)
@@ -95,10 +173,20 @@ public:
         p->scale(side/16.,side/16.);
         const bool enabled=opt->state & State_Enabled;
         const bool checked=opt->state & (State_On|State_NoChange);
+        if (theme::developer()) {
+            const auto fill=checked?(enabled?colors.accent:axi::faint):colors.page;
+            p->fillRect(QRectF(0,0,16,16),axi::outline);
+            p->fillRect(QRectF(2.5,2.5,11,11),fill);
+            p->setPen(QPen(axi::outline,2,Qt::SolidLine,Qt::FlatCap,Qt::MiterJoin));
+            if (opt->state & State_NoChange) p->drawLine(4,8,12,8);
+            else if (checked) p->drawPolyline(QPolygonF{{4,8},{7,11},{12,6}});
+            p->restore();
+            return;
+        }
         auto ink=enabled?colors.link:colors.muted;
         p->setPen(QPen(checked?ink:enabled?colors.muted:colors.control,1.4));
         p->setBrush(checked?ink:colors.page);
-        p->drawRoundedRect(QRectF(1,1,14,14),3,3);
+        p->drawRoundedRect(QRectF(1,1,14,14),theme::radius(3),theme::radius(3));
         p->setPen(QPen(colors.page,2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
         if (opt->state & State_NoChange) p->drawLine(4,8,12,8);
         else if (checked) p->drawPolyline(QPolygonF{{4,8},{7,11},{12,5}});
@@ -111,6 +199,7 @@ const Palette &colors=active;
 
 namespace theme {
 const Palette &palette(Theme id) {
+    if (id==Theme::Developer) return developerColors;
     return palettes[id>=Theme::Dark && id<Theme::Count?int(id):0];
 }
 Theme current() {return selected;}
@@ -128,8 +217,14 @@ void tone(QWidget *widget,const QString &name) {
     widget->update();
 }
 
-void apply(Theme id) {
-    if (id<Theme::Dark || id>=Theme::Count || selected==id) return;
+void apply(Theme id,unsigned highlight) {
+    if (id<Theme::Dark || id>=Theme::Count || highlight>0xffffff) return;
+    const bool newTint=highlight!=currentHighlight;
+    if (newTint) {
+        currentHighlight=highlight;
+        developerColors=axi::palette(highlight);
+    }
+    if (selected==id && !(newTint && id==Theme::Developer)) return;
     if (selected==Theme::Count) QApplication::setStyle(new ThemeStyle);
     selected=id;
     active=palette(id);
@@ -142,7 +237,7 @@ void apply(Theme id) {
     palette.setColor(QPalette::Mid,colors.border);
     palette.setColor(QPalette::Dark,colors.control);
     palette.setColor(QPalette::Light,colors.secondary);
-    palette.setColor(QPalette::ToolTipBase,colors.raised);
+    palette.setColor(QPalette::ToolTipBase,developer()?axi::outline:colors.raised);
     palette.setColor(QPalette::ToolTipText,colors.ink);
     palette.setColor(QPalette::Highlight,colors.selection);
     palette.setColor(QPalette::HighlightedText,colors.ink);
@@ -219,23 +314,38 @@ void apply(Theme id) {
     QPushButton:hover, QComboBox:hover, QLineEdit:hover { border-color:palette(link); }
     QPushButton:pressed { background:palette(highlight); }
     QPushButton#settings { padding:0px; }
-    QPushButton#target, QPushButton#profile, QPushButton#home { padding:10px 10px; }
+    QPushButton#target, QPushButton#profile, QPushButton#home, QPushButton#driveFilter { padding:10px 10px; }
+    QPushButton#driveFilter[tone="filtered"] { color:palette(link); background:palette(highlight); border-color:palette(link); }
+    QPushButton#driveFilter[tone="filtered"]:hover, QPushButton#driveFilter[tone="filtered"]:focus { border-color:palette(text); }
+    QLabel#visibleDriveCount { color:palette(link); font-weight:600; }
+    QTreeWidget#visibleDrives::item { height:44px; padding:0 10px; }
+    QTreeWidget#visibleDrives:focus { border-color:@focus; }
+    QTreeWidget#visibleDrives::indicator { width:18px; height:18px; }
+    QPushButton#driveFilterDone { background:@brand; color:palette(window); border:1px solid transparent; padding:10px 20px; }
+    QPushButton#driveFilterDone:hover { background:@bright; }
+    QPushButton#driveFilterDone:focus { border-color:palette(text); text-decoration:underline; }
     QPushButton#showScanFolder { font-size:13px; padding:5px 10px; }
     QPushButton#showScanFolder:checked { color:palette(link); }
     QPushButton#backToResults { background:transparent; border-color:transparent; color:palette(link); padding:5px 10px; margin-top:12px; }
     QPushButton#backToResults:hover { background:palette(button); }
     QPushButton#backToResults:focus { border-color:@focus; }
     QPushButton#settings::menu-indicator { image:none; width:0; }
-    QPushButton#installUpdate, QPushButton#enableUpdates,
+    QPushButton#installUpdate, QPushButton#enableUpdates, QPushButton#prepareVersion,
     QPushButton#scan, QPushButton#startTarget, QPushButton#applyProfile, QPushButton#saveSettings, QPushButton#applyFilters { background:@brand; color:palette(window); border:1px solid transparent; padding:10px 17px; }
-    QPushButton#installUpdate:hover, QPushButton#enableUpdates:hover,
+    QPushButton#installUpdate:hover, QPushButton#enableUpdates:hover, QPushButton#prepareVersion:hover,
     QPushButton#scan:hover, QPushButton#startTarget:hover, QPushButton#applyProfile:hover, QPushButton#saveSettings:hover, QPushButton#applyFilters:hover { background:@bright; }
-    QPushButton#installUpdate:disabled, QPushButton#enableUpdates:disabled, QPushButton#applyFilters:disabled { background:palette(button); color:@muted; }
+    QPushButton#installUpdate:disabled, QPushButton#enableUpdates:disabled, QPushButton#prepareVersion:disabled, QPushButton#applyFilters:disabled { background:palette(button); color:@muted; }
     QPushButton#applyFilters:focus { border-color:palette(text); }
     QPushButton#filters, QLabel#filterSummary { color:palette(link); }
     QPushButton#clearFilters { font-size:13px; padding:3px 10px; }
     QLabel#matches { color:@secondary; font-size:13px; font-weight:600; padding-right:10px; border-right:1px solid palette(mid); }
     QLabel#indexedOnly { color:@focus; font-size:13px; font-weight:600; }
+    QFrame#itemTotals { background:palette(alternate-base); border:1px solid @line; border-radius:8px; }
+    QFrame#totalsDivider { background:@control; }
+    QLabel#resultTotal, QLabel#selectionTotal { font-size:13px; font-weight:600; }
+    QLabel#selectionTotal { color:@muted; font-weight:400; }
+    QLabel#selectionTotal[tone="active"] { color:palette(link); font-weight:600; }
+    QPushButton#clearSelection { padding:3px 10px; font-size:13px; }
     QLabel#filterLabel { color:@secondary; font-size:13px; font-weight:600; padding-top:3px; }
     QLabel#filterNote { color:@muted; font-size:13px; }
     QPushButton#overOne, QPushButton#overTen, QPushButton#lastMonth { color:palette(link); padding:6px 10px; }
@@ -248,7 +358,7 @@ void apply(Theme id) {
     QPushButton#details, QPushButton#admin, QPushButton#collapse, QPushButton#openTree, QPushButton#openItem, QPushButton#showTree { font-weight:500; font-size:13px; padding:5px 10px; }
     QPushButton#admin:checked { color:@gold; background:@badge; border-color:@gold; }
     QLineEdit:focus, QPushButton:focus, QComboBox:focus, QPlainTextEdit:focus { border-color:@focus; }
-    QPushButton#installUpdate:focus, QPushButton#enableUpdates:focus,
+    QPushButton#installUpdate:focus, QPushButton#enableUpdates:focus, QPushButton#prepareVersion:focus,
     QPushButton#scan:focus, QPushButton#startTarget:focus, QPushButton#saveSettings:focus,
     QPushButton#applyProfile:focus, QPushButton#admin:checked:focus { border-color:palette(text); text-decoration:underline; }
     QPushButton:disabled, QPushButton#scan:disabled, QComboBox:disabled { color:@muted; background:palette(alternate-base); }
@@ -258,6 +368,8 @@ void apply(Theme id) {
     QTreeWidget#targetMounts::item:disabled { color:@muted; }
     QDialog QCheckBox:focus { color:@focus; text-decoration:underline; }
     QComboBox { padding-right:20px; }
+    QComboBox#updateVersions { combobox-popup:0; }
+    QComboBox#updateVersions QAbstractItemView::item { padding-left:6px; }
     QComboBox#directoryMode, QComboBox#rankMetric { font-size:13px; font-weight:500; color:@folder;
         padding:2px 26px 2px 10px; min-height:19px; border-radius:7px; }
     QComboBox#rankMetric { color:@link; }
@@ -270,11 +382,17 @@ void apply(Theme id) {
     QMenu::item:selected:enabled { background:palette(highlight); border-radius:4px; }
     QTabBar::tab { color:@muted; font-weight:600; padding:12px 15px; border-bottom:3px solid transparent; }
     QTabBar#tabs::tab { padding:12px 5px; }
+    QTabBar#tabs[tone="compact"] { font-size:13px; }
+    QTabBar#tabs[tone="compact"]::tab { padding:12px 4px; }
+    QPushButton#scan[tone="compact"] { padding:10px 9px; }
     QLabel#changeTitle { font-size:21px; font-weight:600; }
     QLabel#changeExplanation, QLabel#changeEmpty { color:@secondary; font-size:15px; }
     QLabel#changeTime, QLabel#changeHint { color:@muted; font-size:13px; }
     QLabel#changeCoverage { color:@focus; font-size:13px; font-weight:600; }
     QLabel#changeTotal { color:@secondary; font-weight:600; }
+    QLabel#changeCaption, QLabel#summaryNet { font-weight:600; }
+    QPushButton#summaryAdded, QPushButton#summaryGone { font-size:13px; font-weight:600; padding:7px 6px; }
+    QTreeWidget#summaryFolders:focus { border-color:@focus; }
     QComboBox#changeMetric { font-size:13px; font-weight:600; color:@link;
         padding:3px 25px 3px 9px; min-height:21px; border-radius:7px; }
     QComboBox#changeMetric:disabled { color:@muted; }
@@ -313,15 +431,15 @@ void apply(Theme id) {
     QPlainTextEdit#helperTerminal { font-size:13px; background:palette(base); }
     QTreeView::item { padding:0px 7px; height:35px; border:none; }
     QTreeWidget#typeTable::item { height:31px; }
-    QTreeWidget#typeTable:focus { border:1px solid @focus; }
-    QTreeWidget#typeTable QHeaderView::section { padding:8px 9px; }
+    QTreeWidget#typeTable:focus, QTreeWidget#ageChart:focus { border:1px solid @focus; }
+    QTreeWidget#typeTable QHeaderView::section, QTreeWidget#ageChart QHeaderView::section { padding:8px 9px; }
     QTreeView::item:hover { background:palette(button); }
-    QTreeView::item:selected, QTreeView#tree::branch:selected, QTreeView#items::branch:selected,
-    QTreeWidget#targetMounts::branch:selected {
-        background:palette(highlight); color:palette(highlighted-text); }
+    /* Styling the branch background replaces Qt's expand and collapse arrows. */
+    QTreeView::item:selected { background:palette(highlight); color:palette(highlighted-text); }
     QHeaderView::section { background:palette(button); color:@secondary; padding:10px 12px; border:none;
         border-bottom:1px solid palette(mid); font-size:13px; font-weight:600; }
     QTreeView#tree QHeaderView::section, QTreeView#items QHeaderView::section { padding:10px 7px; }
+    QHeaderView::section:hover { background:palette(highlight); color:palette(highlighted-text); }
     QScrollBar { background:palette(base); border:none; }
     QScrollBar:vertical { width:12px; }
     QScrollBar:horizontal { height:12px; }
@@ -340,11 +458,36 @@ void apply(Theme id) {
     QLabel#mapNote[tone="warning"], QLabel#typeNote[tone="warning"], QLabel#filterNote[tone="warning"] { color:@focus; }
     QLabel#changeTotal[tone="folder"] { color:@folder; }
     )");
+    if (developer()) {
+        // Keep the same box dimensions and hit targets when previewing.
+        css.replace(QRegularExpression(R"(border(?:-(?:top|bottom)-(?:left|right))?-radius:\s*\d+px)"),
+                    "border-radius:0px");
+        css+=axi::styleSheet();
+    }
+    if (id==Theme::Skyline) {
+        css.replace(QRegularExpression(R"(border(?:-(?:top|bottom)-(?:left|right))?-radius:\s*\d+px)"),
+                    "border-radius:2px");
+        css+=QStringLiteral(R"(
+        QTabBar#tabs::tab:selected {color:#bd1001; border-bottom:3px solid #ff1701;}
+        QTabBar#rankLimit::tab:selected, QTabBar#rankScope::tab:selected, QTabBar#mapScope::tab:selected,
+        QTabBar#typeScope::tab:selected, QTabBar[changes="true"]::tab:selected {
+            background:@link; color:#ffffff;
+        }
+        QPushButton { background:#ffffff; font-weight:500; border-color:@control; }
+        QPushButton:hover { border-color:@link; background:#e3f4ff; }
+        QComboBox, QLineEdit, QDateEdit { background:#ffffff; }
+        QPushButton#scan, QPushButton#startTarget, QPushButton#saveSettings {font-weight:600; color:#ffffff;}
+        QHeaderView::section { background:#ffffff; color:palette(text); border-bottom:2px solid @link; }
+        QHeaderView::section:hover { background:@link; color:#ffffff; }
+        QListWidget#settingsSections::item:selected { background:#ffffff; color:@link; border-left:3px solid #ff1701; }
+        )");
+    }
+
     const auto gradient=QStringLiteral("qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %1,stop:0.5 %2,stop:1 %3)");
-    auto tint=[&](QColor c,double fraction){return mix(colors.panel,c,fraction).name();};
-    css.replace("@brand",gradient.arg(colors.accent.name(),colors.middle.name(),colors.end.name()))
-       .replace("@bright",gradient.arg(colors.link.name(),colors.drive.name(),colors.folder.name()))
-       .replace("@arrow",id==Theme::Light?"chevron-light":"chevron")
+    auto tint=[&](QColor c,double fraction){return developer()?colors.raised.name():mix(colors.panel,c,fraction).name();};
+    css.replace("@brand",developer()?colors.accent.name():gradient.arg(colors.accent.name(),colors.middle.name(),colors.end.name()))
+       .replace("@bright",developer()?colors.accent.name():gradient.arg(colors.link.name(),colors.drive.name(),colors.folder.name()))
+       .replace("@arrow",developer()?"chevron-axi":light(id)?"chevron-light":"chevron")
        .replace("@focus",colors.warning.name()).replace("@good",colors.good.name())
        .replace("@error",colors.error.name()).replace("@gold",colors.gold.name())
        .replace("@muted",colors.muted.name()).replace("@secondary",colors.secondary.name())

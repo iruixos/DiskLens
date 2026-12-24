@@ -12,7 +12,8 @@ import stat
 import subprocess
 import tempfile
 
-from releases import UpdateError, authenticate, channel_for, download, latest, order, require, unique
+from releases import (CheckConnections, UpdateError, authenticate, channel_for, download, latest, order, require,
+                      selected_release, unique, version_choices)
 
 # The builder appends a build identity after the SquashFS payload. It prevents a
 # stale APPIMAGE pointing to an unrelated executable from becoming our target.
@@ -109,6 +110,9 @@ class Installation:
         self.state_file = self.folder / 'state.json'
         self.folder_fd = None
         self.release = None
+        self.selected = None
+        self.choices = {}
+        self.version_cache = {}
         self.current = order(info['version'], info['revision'])
 
     def reserve(self):
@@ -165,23 +169,53 @@ class Installation:
         os.fsync(self.folder_fd)
 
     def check(self, progress, *, include_prereleases=False):
-        self.release = None
+        self.choices.clear()
+        self.release = self.selected = None
         self.check_original()
-        item, raw, sig = latest(self.key, self.info['edition'],
-                                include_prereleases=include_prereleases, current=self.current)
-        require(item.source_tag is None or include_prereleases, 'channel')
-        if item.number <= self.current:
-            return None
+        with CheckConnections() as connections:
+            item, raw, sig = latest(self.key, self.info['edition'], include_prereleases=include_prereleases,
+                                    current=self.current, connections=connections)
+            require(item.source_tag is None or include_prereleases, 'channel')
+            if item.number <= self.current:
+                return None
+            return self.stage_verified(item, raw, sig, progress, connections=connections)
+
+    def list_versions(self, *, include_prereleases, refresh=False):
+        """Browsing leaves any prepared update and the installed image alone."""
+        self.choices.clear()
+        self.check_original()
+        choices = version_choices(self.key, self.info['edition'], self.current,
+                                  include_prereleases=include_prereleases,
+                                  cache=self.version_cache, refresh=refresh)
+        offers = {choice.release.digest: choice for choice in choices}
+        require(len(offers) == len(choices), 'conflict')
+        self.choices = offers
+        return choices
+
+    def select(self, identity, progress, *, include_prereleases):
+        """Only a single-use digest from this session's verified menu can select a build."""
+        choice = self.choices.get(identity)
+        self.choices.clear()
+        require(choice and choice.release.number != self.current, 'selection')
+        require(not choice.prerelease or include_prereleases, 'channel')
+        self.release = self.selected = None
+        self.check_original()
+        self.version_cache.pop(choice.release.source_tag, None)
+        item, raw, sig = selected_release(self.key, self.info['edition'], choice)
+        return self.stage_verified(item, raw, sig, progress, choice=choice)
+
+    def stage_verified(self, item, raw, sig, progress, *, choice=None, connections=None):
+        require(item.number > self.current if choice is None else item == choice.release, 'downgrade')
         # Current and offline checks leave no hidden files at the install path.
         self.reserve()
         require(self.state.get('failed') != item.digest, 'failed')
-        self.remember(item)
+        self.remember(item, choice=choice)
         self.save()
         self.old_hash = digest(self.image)
         if self.pending.exists() or self.pending.is_symlink():
             regular(self.pending)
         if not self.pending.exists() or digest(self.pending) != item.digest:
-            self.stage(item, progress)
+            self.stage(item, progress, connections=connections)
         self.raw, self.sig = raw, sig
         self.validate(item)
         try:
@@ -191,12 +225,15 @@ class Installation:
             raise UpdateError('incompatible') from exc
         require(probe.returncode == 0 and probe.stdout.strip() == f'DiskLens {item.version}'.encode(), 'incompatible')
         self.release = item
+        self.selected = choice
         return item
 
-    def remember(self, item):
-        """A deferred preview must not block an intervening stable upgrade."""
+    def remember(self, item, *, choice=None):
+        """An intentional switch never lowers either automatic replay limit."""
         current = [*item.number, item.digest]
-        record = 'highest_preview' if item.source_tag is not None else 'highest'
+        early = choice.prerelease if choice else item.source_tag is not None
+        record = 'highest_preview' if early else 'highest'
+        advance = True
         for name in ('highest', 'highest_preview'):
             if name not in self.state:
                 continue
@@ -205,11 +242,15 @@ class Installation:
                     and all(type(n) is int for n in previous[:-1]), 'changed')
             if current[:-1] == previous[:-1]:
                 require(current == previous, 'downgrade')
+            elif choice is not None:
+                if name == record and current[:-1] < previous[:-1]:
+                    advance = False
             elif name == 'highest' or record == 'highest_preview':
                 require(current[:-1] > previous[:-1], 'downgrade')
-        self.state[record] = current
+        if advance:
+            self.state[record] = current
 
-    def stage(self, item, progress):
+    def stage(self, item, progress, *, connections=None):
         # Fixed scratch name inside an exclusively locked, owner-only directory.
         # Reclaim an interrupted download before measuring the available space.
         scratch = self.folder / 'partial'
@@ -217,7 +258,7 @@ class Installation:
         require(shutil.disk_usage(self.folder).free > item.size + 1024 * 1024, 'space')
         try:
             with scratch.open('xb') as out:
-                download(item, out, progress)
+                download(item, out, progress, connections=connections)
                 out.flush()
                 os.fchmod(out.fileno(), 0o700)
                 os.fsync(out.fileno())
@@ -251,6 +292,10 @@ class Installation:
             os.fsync(self.folder_fd)
 
     def prepare(self):
+        if self.selected is None:
+            require(self.release and self.release.number > self.current, 'downgrade')
+        else:
+            require(self.release == self.selected.release and self.release.number != self.current, 'selection')
         try:
             lock(self.image_fd, fcntl.LOCK_EX)
             self.validate(self.release)

@@ -24,7 +24,7 @@ public:
     void start();
 
 private:
-    enum class State { Idle, Checking, Downloading, Current, Ready, Installing, Error };
+    enum class State { Idle, Checking, Downloading, Current, Ready, Installing, Offline, Error };
     bool eventFilter(QObject *,QEvent *) override;
     bool attach();
     void disconnectChannel();
@@ -37,6 +37,10 @@ private:
     void applyPreferences(const QJsonObject &choices);
     void schedule(bool startup=false);
     void check(bool automatic);
+    void browse(bool refresh);
+    void endBrowse();
+    bool receiveVersions(const QJsonObject &message);
+    void prepareVersion();
     void install();
     void makeDialog();
     void render();
@@ -51,10 +55,14 @@ private:
     int reader_=-1, writer_=-1;
     QSocketNotifier *notifier_=nullptr;
     QByteArray buffer_;
-    QJsonObject preferences;
-    QString candidate, digest, detail, pendingResult;
+    QJsonObject preferences, selection;
+    QString candidate, digest, detail, pendingResult, listWarning;
+    int downloaded=0, downloadTotal=0;
+    unsigned retry=0;
+    bool automaticCheck=false;
     State state=State::Idle;
     bool connected=false, supported=false, first=false, saving=false, saveError=false;
     bool pending=false, busy=false;
+    bool browsing=false, listing=false, resumeStartup=false, leavePreviews=false;
 };
 }

@@ -1,5 +1,6 @@
 // Included only by the temporary desktop built in upgrade_pilot.py.
 #include "update_view.hpp"
+#include <QAbstractItemView>
 #include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
@@ -22,21 +23,25 @@ static void insist(bool condition,const char *message) {
     }
 }
 
-static void capture(QWidget *widget,const char *name) {
+static void capture(QWidget *widget,const char *name,QRect area=QRect(0,0,-1,-1)) {
     if (qEnvironmentVariableIsEmpty("PILOT_SHOTS")) return;
     QBuffer data;
-    insist(data.open(QIODevice::WriteOnly) && widget->grab().save(&data,"PNG"),"capture failed");
+    insist(data.open(QIODevice::WriteOnly) && widget->grab(area).save(&data,"PNG"),"capture failed");
     std::cout<<"PNG "<<name<<" "<<data.data().toBase64().constData()<<std::endl;
 }
 
 static void driveUpdates(lens::Window &window) {
     const auto action=qEnvironmentVariable("PILOT_ACTION");
     const auto expected=qEnvironmentVariable("PILOT_EXPECT");
+    const int revision=qEnvironmentVariableIntValue("PILOT_REVISION");
+    const auto expectedBuild=expected+(revision>1?QString(" r%1").arg(revision):QString());
+    const bool installed=expected==lens::version && revision==lens::packageRevision;
     auto button=static_cast<lens::VersionButton*>(window.findChild<QAbstractButton*>("disklensVersion"));
     auto timer=new QTimer(&window);
     QElapsedTimer watch;
     watch.start();
-    window.resize(840,680);
+    const QSize dashboard(action=="defer"?1280:840,680);
+    window.resize(dashboard);
     const auto base=button->sizeHint();
     auto obstacle=new QDialog(&window);
     if (action=="blocked") obstacle->open();
@@ -58,7 +63,7 @@ static void driveUpdates(lens::Window &window) {
         };
         auto fits=[&](QDialog *box) {
             insist(box->isModal() && box->width()<=window.width() && box->height()<=window.height(),"dialog bounds");
-            insist(window.size()==QSize(840,680) && button->sizeHint()==base,"dashboard shifted");
+            insist(window.size()==dashboard && button->height()==base.height(),"dashboard shifted");
         };
         if (result && result->isVisible()) {
             fits(result);
@@ -74,7 +79,7 @@ static void driveUpdates(lens::Window &window) {
                        "missing rollback notice");
                 return done("RESTORED");
             }
-            insist(expected==lens::version && heading.contains("installed"),"wrong installed version");
+            insist(installed && heading.contains(expectedBuild+" installed"),"wrong installed version");
             QFile entry(QCoreApplication::applicationDirPath()+"/../updates/changes.md");
             insist(entry.open(QIODevice::ReadOnly),"missing bundled notes");
             QTextDocument changelog;
@@ -89,7 +94,7 @@ static void driveUpdates(lens::Window &window) {
             result->findChild<QPushButton*>("closeUpdateResult")->click();
             return done("UPDATED");
         }
-        if (step==20 || expected==lens::version) return;
+        if (step==20 || installed) return;
         if (action=="idle") {
             if (watch.elapsed()<3400) return;
             insist(!dialog->isVisible() && !window.findChild<QTimer*>("updateStartup")->isActive() &&
@@ -108,6 +113,43 @@ static void driveUpdates(lens::Window &window) {
         auto cadence=dialog->findChild<QComboBox*>("updateInterval");
         auto periodic=window.findChild<QTimer*>("updatePeriodic");
         if (dialog->isVisible()) fits(dialog);
+        auto progress=dialog->findChild<QProgressBar*>("updateProgress");
+        auto pulse=button->findChild<QVariantAnimation*>("updatePulse");
+        if (!progress->isHidden()) {
+            const int percent=progress->value();
+            const auto label=QString("DiskLens %1 %2… (%3%)").arg(expectedBuild,
+                percent==100?"verifying":"downloading").arg(percent);
+            insist(button->text()==label && button->accessibleName().contains(label) &&
+                   button->toolTip().contains(label),"footer disagrees with download");
+            insist(description->text().contains(QString("(%1%)").arg(percent)) &&
+                   dialog->findChild<QLabel*>("updateTitle")->text().contains(expectedBuild),"wrong progress in dialog");
+            insist(!named("installUpdate")->isVisible() && pulse->state()==QAbstractAnimation::Stopped,
+                   "early install action");
+            if (!observed && percent>=20 && percent<100 &&
+                    (action=="defer" || action=="install" || action=="pick-later" || action=="interrupted")) {
+                if (action=="install") insist(!dialog->isVisible(),"background download took focus");
+                else {
+                    if (action=="defer") capture(dialog,"update-progress");
+                    named("dismissUpdates")->click();
+                }
+                insist(!dialog->isVisible() && window.size()==dashboard && button->isEnabled() &&
+                       button->height()==base.height(),"downloading changed dashboard");
+                insist(dashboard.width()>840?button->width()>=button->fontMetrics().horizontalAdvance(label):
+                       button->width()==base.width(),"footer width");
+                const auto y=button->mapTo(&window,QPoint()).y()-6;
+                if (action!="interrupted")
+                    capture(&window,action=="defer"?"update-footer":action=="install"?"update-footer-compact":
+                            "update-footer-downgrade",QRect(0,y,window.width(),window.height()-y));
+                button->click();
+                insist(dialog->isVisible() && progress->isVisible() && progress->value()==percent,
+                       "version click lost download");
+                if (action=="install") named("dismissUpdates")->click();
+                observed=true;
+            }
+        } else {
+            insist(button->text()=="DiskLens "+QString(lens::version) && button->sizeHint()==base,
+                   "stale download status");
+        }
         if (action=="manual") {
             insist(named("openReleases")->isVisible() && !named("checkUpdates")->isVisible() &&
                    !automatic->isVisible(),"missing manual fallback");
@@ -126,10 +168,71 @@ static void driveUpdates(lens::Window &window) {
                 named(action=="enroll"?"enableUpdates":"manualUpdates")->click();
                 ++step;
             } else if (!dialog->isVisible()) {
-                if (action=="enroll") insist(window.findChild<QTimer*>("updateStartup")->isActive(),"no startup");
+                if (action=="enroll") {
+                    if (!periodic->isActive()) return;
+                    insist(periodic->interval()==12*3600000,"no startup check after consent");
+                }
                 return done("CHOICE");
             }
             return;
+        }
+        if (action=="manual-offline" || action=="throttled") {
+            if (!step && action=="manual-offline") {
+                button->click();
+                named("checkUpdates")->click();
+                ++step;
+                return;
+            }
+            if (!named("checkUpdates")->isEnabled()) return;
+            if (action=="manual-offline") {
+                insist(dialog->isVisible() && !periodic->isActive() && named("checkUpdates")->text()=="Try again" &&
+                       description->text().contains("reach GitHub"),"manual update retried or hid failure");
+            } else {
+                if (!periodic->isActive()) return;
+                insist(!dialog->isVisible() && periodic->interval()==6*3600000 &&
+                       description->text().contains("limiting"),"rate limit must not trigger offline retries");
+            }
+            return done("HANDLED");
+        }
+        if (action=="offline" || action=="recover" || action=="disable" ||
+            action=="startup-only" || action=="manual-retry") {
+            if (!named("checkUpdates")->isEnabled() || periodic->interval()==1) return;
+            if (!step) {
+                if (!description->text().contains("reach GitHub")) return;
+                insist(!window.findChild<QTimer*>("updateStartup")->interval(),"startup was delayed");
+                insist(!dialog->isVisible() && window.findChild<QPushButton*>("scan")->isEnabled(),
+                       "offline check interrupted scanning");
+                button->click();
+                if (action=="startup-only") {
+                    insist(!periodic->isActive(),"startup-only retried");
+                    return done("OFFLINE");
+                }
+                insist(periodic->isActive() && periodic->interval()==60000,"first retry");
+                insist(dialog->findChild<QLabel*>("updatePrivacy")->text().contains("retry automatically at") &&
+                       named("checkUpdates")->text()=="Try again",
+                       "missing automatic retry notice");
+                if (action=="offline") capture(dialog,"update-offline");
+                if (action=="disable") automatic->click();
+                else if (action=="manual-retry") named("checkUpdates")->click();
+                else periodic->start(1);
+                ++step;
+                return;
+            }
+            if (action=="disable") {
+                insist(!periodic->isActive() && !automatic->isChecked(),"retry after disabling");
+            } else if (action=="offline" && step<3) {
+                insist(periodic->isActive() && periodic->interval()==(step==1?5:15)*60000,"retry interval");
+                periodic->start(1);
+                ++step;
+                return;
+            } else {
+                insist(periodic->isActive() && periodic->interval()==6*3600000,"normal schedule did not resume");
+                insist(description->text().contains(action=="offline"?"reach GitHub":"available yet"),
+                       "wrong recovery message");
+            }
+            insist(!dialog->findChild<QLabel*>("updatePrivacy")->text().contains("retry automatically"),
+                   "stale retry notice");
+            return done("OFFLINE");
         }
         if (action=="missing" || action=="invalid" || action=="quarantine" || action=="schedule") {
             if (!step) {
@@ -138,9 +241,11 @@ static void driveUpdates(lens::Window &window) {
                 return;
             }
             if (step==1) {
-                insist(named("checkUpdates")->isEnabled(),"no manual check");
-                if (action=="schedule") capture(dialog,"update-settings");
-                named("checkUpdates")->click();
+                if (!named("checkUpdates")->isEnabled()) return;
+                if (action=="schedule") {
+                    if (!periodic->isActive()) return;
+                    capture(dialog,"update-settings");
+                } else named("checkUpdates")->click();
                 ++step;
                 return;
             }
@@ -172,19 +277,93 @@ static void driveUpdates(lens::Window &window) {
                    "wrong error details");
             return done("HANDLED");
         }
-        if (action=="defer" && !step) {
+        if (action=="pick-later" || action=="pick-stable" || action=="pick-back") {
+            auto versions=dialog->findChild<QComboBox*>("updateVersions");
+            const auto other=qEnvironmentVariable("PILOT_OTHER");
+            if (!step) {
+                if (!named("chooseVersion")->isEnabled()) return;
+                button->click();
+                insist(named("chooseVersion")->isVisible() && preview->isChecked()==(action!="pick-back"),
+                    "picker missing or wrong channel");
+                named("chooseVersion")->click();
+                ++step;
+                return;
+            }
+            if (step<=2) {
+                if (!named("refreshVersions")->isEnabled()) return;
+                const int stable=other.isEmpty()?0:1;
+                insist(versions->isVisible() && versions->count()==(other.isEmpty()?1:4)
+                    && versions->itemText(stable).contains(expected) && versions->itemText(stable).contains("Latest stable"),
+                    "wrong version list");
+                insist(!versions->itemData(stable).toJsonObject().contains("published_at"),"date in offer");
+                if (action=="pick-stable") {
+                    insist(versions->itemText(stable).contains("18 Dec 2026") &&
+                           versions->itemData(stable,Qt::ToolTipRole).toString().contains("12:34"),"stable date");
+                } else insist(versions->itemText(stable).contains("Date unavailable"),"missing date fallback");
+                insist(!automatic->isVisible() && !named("installUpdate")->isVisible() &&
+                       !window.findChild<QTimer*>("updateStartup")->isActive(),"update during browse");
+                insist(named("prepareVersion")->text()=="Prepare downgrade","missing downgrade warning");
+                if (action=="pick-back") {
+                    named("dismissUpdates")->click();
+                    insist(named("checkUpdates")->isVisible() && !preview->isChecked(),"back changed settings");
+                    return done("UNCHANGED");
+                }
+                if (step==1) {
+                    insist(versions->currentIndex()==stable,"latest stable should be first");
+                    capture(dialog,"update-versions");
+                    if (!other.isEmpty()) {
+                        insist(versions->itemText(0)=="Stable releases" && versions->itemText(2)=="Pre-releases",
+                               "missing release sections");
+                        versions->showPopup();
+                        capture(versions->view()->window(),"update-groups");
+                        versions->hidePopup();
+                        versions->setCurrentIndex(3);
+                        insist(versions->currentText().contains(other) && versions->currentText().contains("Pre-release") &&
+                               versions->currentText().contains(action=="pick-stable"?"19 Dec 2026":"Date unavailable"),
+                               "earlier beta missing");
+                    }
+                    named("refreshVersions")->click();
+                } else {
+                    insist(versions->currentIndex()==(other.isEmpty()?0:3),"refresh lost selection");
+                    versions->setCurrentIndex(stable);
+                    named("prepareVersion")->click();
+                }
+                ++step;
+                return;
+            }
+            if (step==4) {
+                if (!named("refreshVersions")->isEnabled()) return;
+                named("dismissUpdates")->click();
+                insist(named("installUpdate")->isVisible(),"lost prepared version while browsing");
+                named("dismissUpdates")->click();
+                insist(!dialog->isVisible() && preview->isChecked(),"Later changed profile");
+                return done("DEFERRED");
+            }
+            if (!named("installUpdate")->isVisible()) return;
+            insist(named("installUpdate")->text()=="Restart && downgrade" && preview->isChecked() &&
+                   description->text().contains("Pre-releases will be turned off"),"unsafe switch");
+            capture(dialog,"update-downgrade");
+            if (action=="pick-later") {
+                insist(observed,"missing downgrade progress");
+                named("chooseVersion")->click();
+                ++step;
+                return;
+            }
+        }
+        if ((action=="defer" || action=="interrupted") && !step) {
             button->click();
-            named("checkUpdates")->click();
+            if (!automatic->isChecked()) named("checkUpdates")->click();
             ++step;
             return;
         }
-        auto progress=dialog->findChild<QProgressBar*>("updateProgress");
-        if (!observed && progress->isVisible() && progress->value()>0 && progress->value()<100) {
-            insist(!named("installUpdate")->isVisible(),"early install action");
-            capture(dialog,"update-progress");
-            observed=true;
+        if (action=="interrupted") {
+            if (!named("checkUpdates")->isEnabled()) return;
+            insist(observed && progress->isHidden() && description->text().contains("interrupted") &&
+                   periodic->isActive() && periodic->interval()==60000 &&
+                   pulse->state()==QAbstractAnimation::Stopped && !named("installUpdate")->isVisible(),
+                   "interrupted transfer left a stale offer");
+            return done("INTERRUPTED");
         }
-        auto pulse=button->findChild<QVariantAnimation*>("updatePulse");
         if (step==0 && (action=="blocked" || action=="minimized")) {
             if (!button->toolTip().startsWith("Update ready")) return;
             insist(!dialog->isVisible(),"blocked notification");
@@ -197,9 +376,10 @@ static void driveUpdates(lens::Window &window) {
         }
         if (!dialog->isVisible()) return;
         if (!named("installUpdate")->isVisible()) return;
+        if (action=="install" && expected.contains("beta")) insist(observed,"missing automatic progress");
         insist(!named("installUpdate")->isDefault() && !named("installUpdate")->autoDefault(),"unsafe default");
         insist(pulse->state()==QAbstractAnimation::Running,"no reminder pulse");
-        insist(dialog->findChild<QLabel*>("updateTitle")->text().contains(expected),"wrong candidate");
+        insist(dialog->findChild<QLabel*>("updateTitle")->text().contains(expectedBuild),"wrong candidate");
         if (action=="defer" || action=="minimized" || action=="blocked") {
             if (action=="defer") insist(observed,"missing progress");
             named("dismissUpdates")->click();
