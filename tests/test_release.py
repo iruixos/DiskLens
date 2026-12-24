@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from release import inventory, verify_guides, verify_published
+from release import inventory, verification_directory, verify_guides, verify_published
 
 
 class InventoryTests(unittest.TestCase):
@@ -23,6 +23,15 @@ class InventoryTests(unittest.TestCase):
 
     def check(self, revision=1):
         return inventory(self.dist, "1.2.3", revision)
+
+    def test_archived_revision_keeps_original_separate(self):
+        original = self.dist / "dist" / "1.2.3"
+        original.mkdir(parents=True)
+        self.assertEqual(verification_directory(self.dist, "1.2.3", 2), original)
+        revised = original.with_name("1.2.3-r2")
+        revised.mkdir()
+        self.assertEqual(verification_directory(self.dist, "1.2.3", 1), original)
+        self.assertEqual(verification_directory(self.dist, "1.2.3", 2), revised)
 
     def test_old_release_path_or_label_in_guides(self):
         text = ("release-1.2.3 DiskLens-1.2.3-x86_64.AppImage dist/1.2.3/ "

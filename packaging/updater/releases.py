@@ -71,6 +71,10 @@ def suffix(revision):
 
 def release_label(version, revision):
     major, minor, patch, stage, number, _ = order(version, revision)
+    # This correction replaces assets on the existing GitHub release.
+    # The signed target and filename still carry the new revision.
+    if (version, revision) == ('1.1.0', 2):
+        return 'release-1.1.0'
     if STAGES[stage] == 'beta':
         return f'beta-{major}.{minor}.{patch}-{number}{suffix(revision)}'
     if STAGES[stage] == 'rc':

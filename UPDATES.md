@@ -1,6 +1,6 @@
 # Publishing DiskLens AppImage updates
 
-**DiskLens 1.1.0** is a signed stable release. A writable 1.0.0, 1.1.0 beta or RC1 AppImage can receive it from Latest with either setting for **Include pre-releases**. Builds earlier than 0.10.0alpha3 require a manual upgrade.
+**DiskLens 1.1.0 revision 2** is a stable correction to the existing release. A writable 1.0.0, 1.1.0 beta, RC1 or original 1.1.0 AppImage can receive it from Latest with either setting for **Include pre-releases**. Builds earlier than 0.10.0alpha3 require a manual upgrade.
 
 The desktop checks [iruixos/DiskLens](https://github.com/iruixos/DiskLens). It needs a published release with signed assets. A missing release leaves the running copy alone.
 
@@ -24,13 +24,13 @@ git rev-parse HEAD
 git ls-remote origin refs/heads/main
 ```
 
-Create the draft GitHub release **`release-1.1.0`** at that commit. Use the [1.1.0 changelog](CHANGELOG.md#110) for the public description. Link downloads under `https://github.com/iruixos/DiskLens/releases/download/release-1.1.0/` and guides under `https://github.com/iruixos/DiskLens/blob/release-1.1.0/`. Local build folders are absent from the tag.
+Edit the existing **`release-1.1.0`** release and keep the tag at the original commit. Use the [1.1.0 changelog](CHANGELOG.md#110) for the public description. Update both AppImage links to include `-r2` before `.AppImage`. The attached source ZIP contains the correction. GitHub’s automatic archives follow the original tag.
 
-Upload **all 15 files** individually from the verified `dist/1.1.0/` folder. Keep the names exactly as built.
+A clean build produces `dist/1.1.0/`. When keeping both revisions, stage revision 2 in `dist/1.1.0-r2/` with the matching checks in `build/portable/1.1.0-r2/`. Match **all 15 files** below. Upload the new AppImage and its checksum before replacing the signed metadata pair. Retire the previous AppImage and its checksum once the new pair is in place. Keep files with identical hashes.
 
 | Files | Count |
 | --- | ---: |
-| `DiskLens-1.1.0-x86_64.AppImage` and its `.sha256` | 2 |
+| `DiskLens-1.1.0-x86_64-r2.AppImage` and its `.sha256` | 2 |
 | `updates-v1.json` and `updates-v1.json.sig` | 2 |
 | `DiskLens-1.1.0-source.zip` and [`DiskLens-1.1.0-third-party-sources.tar`](THIRD_PARTY.md) | 2 |
 | `DiskLens-1.1.0-linux-x86_64` and its `.tar.gz` | 2 |
@@ -44,7 +44,7 @@ Leave **Set as a pre-release** off and set this release as **Latest**. After pub
 ## Build the next version
 
 1. Set `version` in `src/window.hpp` and add a single matching `## x.y.z`, `## x.y.zalphaN`, `## x.y.zbetaN` or `## x.y.zrcN` entry to [CHANGELOG.md](CHANGELOG.md). The builder embeds up to 64 KiB of that entry for the offline confirmation. Use simple Markdown. Images and links cannot open external resources.
-2. Set `packageRevision` to 1 for a new version. For a correction that keeps the same version, increment it in a clean tree. Revision 3 adds `-r3` before `.AppImage` and to the release label. Never change bytes under a previously signed version and revision.
+2. Set `packageRevision` to 1 for a new version. For a correction that keeps the same version, increment it in a clean tree. The revision adds a suffix such as `-r2` before `.AppImage`. Use the project release label, which retains the existing tag for 1.1.0 revision 2. Never change bytes under a previously signed version and revision.
 3. Follow the [portable build instructions](README.md#verifying-a-complete-local-release). The standard edition is `x86_64`. A local CPU-specific build has its own identity and can only receive the matching edition. Preserve the portable build's CPU and library requirements.
 4. Review and test the exact files before signing. The commands below assume Bash, the project root and an existing trusted Debian 13 build root. An already signed release skips this build step.
 
@@ -76,6 +76,7 @@ Set the release version to the one you built. Run the following checks on your o
 ```bash
 version=$(./build/disklens --version | cut -d' ' -f2)
 out="dist/$version"
+if [[ "$version" == 1.1.0 && -d dist/1.1.0-r2 ]]; then out=dist/1.1.0-r2; fi
 image=("$out"/DiskLens-"$version"-x86_64*.AppImage)
 "${image[0]}" --appimage-extract-and-run --version
 "${image[0]}" --appimage-extract-and-run --update-info
@@ -114,7 +115,7 @@ Only `verify --github` contacts GitHub from the signer. It compares the public m
 - With **Include pre-releases** enabled, a pre-release installation first takes a newer signed stable build if available. Otherwise DiskLens also reads [releases.atom](https://github.com/iruixos/DiskLens/releases.atom), tries up to five distinct release tags from this repository and chooses the highest compatible authenticated version. This works before the first stable release. Feed titles, dates and tags never determine version order.
 - The client rejects different signed downloads for the same version, revision and edition. If a preview signature is missing or invalid and no verified upgrade is available, it reports the verification problem. Bare tags without manifests, expired releases and other editions are skipped.
 
-For a live test, use separate writable copies of 1.0.0 and RC1 revision 3. Check with **Include pre-releases** off and on. Each copy should offer 1.1.0. Try **Later**, then select the pulsing version and **Restart & install**. Confirm the new version and bundled notes, then close and relaunch. The confirmation should appear only once.
+For a live test, use separate writable copies of the original 1.1.0, 1.0.0 and RC1 revision 3. Check with **Include pre-releases** off and on. Each copy should offer 1.1.0 revision 2. Try **Later**, then select the pulsing version and **Restart & install**. Confirm the new version and bundled notes, then close and relaunch. The confirmation should appear only once.
 
 ## Return to stable
 

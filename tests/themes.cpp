@@ -33,6 +33,7 @@
 #include <QStyleOptionComboBox>
 #include <QTabBar>
 #include <QTest>
+#include <QToolTip>
 #include <QTreeWidget>
 #include <cassert>
 #include <cmath>
@@ -406,6 +407,29 @@ void checkSplit(QDialog *dialog,QButtonGroup *group) {
     click({12,tile->height()-12},dark);
 }
 
+void checkTooltips() {
+    QPalette desktop;
+    desktop.setColor(QPalette::Window,axi::ground);
+    QToolTip::setPalette(desktop);
+    QWidget owner;
+    owner.show();
+    // Keep the tip open across theme changes. On Qt 6.8 a correct ToolTipBase
+    // alone did not ensure the corresponding colour was actually painted.
+    for (auto id:{Theme::Developer,Theme::Skyline,Theme::Dark}) {
+        theme::apply(id);
+        QToolTip::showText(owner.mapToGlobal(QPoint(10,10)),colors.name,&owner);
+        QWidget *popup=nullptr;
+        for (auto widget:QApplication::topLevelWidgets())
+            if (widget->windowType()==Qt::ToolTip && widget->isVisible()) popup=widget;
+        assert(popup);
+        const auto image=popup->grab().toImage();
+        const auto fill=image.pixelColor(qRound(4*image.devicePixelRatio()),image.height()/2);
+        assert(fill==(id==Theme::Developer?axi::outline:colors.raised));
+        assert(popup->palette().color(QPalette::Inactive,QPalette::ToolTipText)==colors.ink);
+        assert(contrast(fill,colors.ink)>=4.5);
+    }
+}
+
 void checkTheme(Window &w,QButtonGroup *group,Theme id) {
     QApplication::processEvents();
     auto button=group->button(int(id));
@@ -572,6 +596,7 @@ void checkDial(Theme id) {
 
 void testThemes(const Inventory &drives,void (*preview)(QWidget &)) {
     assert(theme::current()==Theme::Dark);
+    checkTooltips();
     checkVersionButton();
     checkVersionGroups();
     checkRepaints();

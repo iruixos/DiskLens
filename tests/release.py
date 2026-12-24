@@ -20,6 +20,13 @@ from package import COMMON, admin_names, build_version, source_files, verify_adm
 from releases import EDITIONS, channel_for, release_label, suffix
 
 
+def verification_directory(root, version, revision):
+    # A clean build writes dist/<version>. Archived revisions can coexist
+    # with the first signed release and have matching portable test folders.
+    staged = root / "dist" / (version + suffix(revision))
+    return staged if staged.exists() else root / "dist" / version
+
+
 def verify_guides(root, version, revision):
     """Prevent stale upload instructions from shipping with a new release."""
     changelog = (root / "CHANGELOG.md").read_text()
@@ -39,7 +46,7 @@ def verify_guides(root, version, revision):
             if item not in text:
                 raise ValueError(f"Missing {item} in {name}")
         for folder in re.findall(r"\bdist/([0-9][\w.+-]*)", text):
-            if folder != version:
+            if folder not in (version, version + suffix(revision)):
                 raise ValueError(f"Stale release folder dist/{folder} in {name}")
 
 
@@ -119,7 +126,7 @@ def verify():
     version, revision = build_version()
     verify_guides(ROOT, version, revision)
     assert subprocess.check_output([run.BUILD / "disklens", "--version"], text=True).split()[1] == version
-    dist = ROOT / "dist" / version
+    dist = verification_directory(ROOT, version, revision)
     stem = f"DiskLens-{version}"
     try:
         binary, native, source, helpers, image, components, metadata = inventory(dist, version, revision)
@@ -143,7 +150,7 @@ def verify():
     build = run.BUILD
     if binary.read_bytes() != (build / "disklens").read_bytes():
         # Portable builds use a single Debian userspace for every executable.
-        build = run.BUILD / "portable" / version
+        build = run.BUILD / "portable" / dist.name
         assert image.name == f"{stem}-x86_64{suffix(revision)}.AppImage"
         assert binary.read_bytes() == (build / "disklens").read_bytes(), binary
         assert (build / "source.sha256").read_text().strip() == sha256(source.read_bytes()).hexdigest()
@@ -190,7 +197,8 @@ if __name__ == "__main__":
     if parser.parse_args().published:
         version, revision = build_version()
         try:
-            count = verify_published(ROOT / "dist" / version, version, revision, json.load(sys.stdin))
+            dist = verification_directory(ROOT, version, revision)
+            count = verify_published(dist, version, revision, json.load(sys.stdin))
         except (OSError, KeyError, TypeError, ValueError) as error:
             parser.error(str(error))
         print(f"{release_label(version, revision)} and all {count} files match the supplied GitHub release metadata.")

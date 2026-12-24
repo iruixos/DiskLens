@@ -103,6 +103,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertLess(releases.order("1.0.0", 1), releases.order("1.1.0beta1", 1))
         self.assertLess(releases.order("1.1.0beta1", 1), releases.order("1.1.0", 1))
 
+    def test_in_place_stable_revision(self):
+        self.assertEqual(releases.release_label("1.1.0", 2), "release-1.1.0")
+        self.assertLess(releases.order("1.1.0", 1), releases.order("1.1.0", 2))
+        self.assertEqual(releases.suffix(2), "-r2")
+        self.assertEqual(releases.release_label("1.1.1", 2), "release-1.1.1-r2")
+
     def atom(self, *hrefs):
         entries = ''.join(f'<entry><title>Fake 9.9.9</title><link rel="alternate" href="{href}"/></entry>'
                           for href in hrefs)

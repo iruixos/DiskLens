@@ -2,6 +2,8 @@
 
 ## 1.1.0
 
+**Revision 2** fixes hard-to-read tooltips in Skyline. Hover text and backgrounds now follow the selected theme, including when you switch between light and dark themes.
+
 **See what changed and where your space went.** Rescan the same target, then open **Changes → Summary** to see which folders grew, which files appeared or disappeared and how usage changed by drive and file type.
 
 - **Drives and mounts.** Show or hide individual drives and mounts across all six results tabs without rescanning. Choose **Show all** to bring them back.

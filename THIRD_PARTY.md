@@ -30,7 +30,7 @@ DiskLens uses the shared Qt 6.8.2 libraries and plugins under the [GNU Lesser Ge
 To use your own compatible Qt build, extract a trusted copy of the AppImage in an empty folder. Replace the appropriate shared libraries in `squashfs-root/usr/lib/` and the matching plugins in `squashfs-root/usr/lib/qt6/plugins/`. Run `./squashfs-root/AppRun` as your normal user. You can also compile the native desktop against a different Qt installation using the instructions in the source ZIP. A native build loads the system’s libraries.
 
 ```sh
-./DiskLens-1.1.0-x86_64.AppImage --appimage-extract
+./DiskLens-1.1.0-x86_64-r2.AppImage --appimage-extract
 ls squashfs-root/usr/share/licenses
 cat squashfs-root/usr/share/doc/disklens/PORTABLE-PACKAGES.tsv
 ```

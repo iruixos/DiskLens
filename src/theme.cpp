@@ -9,6 +9,7 @@
 #include <QProxyStyle>
 #include <QRegularExpression>
 #include <QStyleOption>
+#include <QToolTip>
 #include <QWidget>
 #include <cmath>
 
@@ -252,6 +253,11 @@ void apply(Theme id,unsigned highlight) {
         palette.setColor(QPalette::Disabled,role,colors.muted);
     }
     QApplication::setPalette(palette);
+    // Qt 6.8 paints styled tips with the tooltip palette's Window brush.
+    // Override only that brush so a reused tip inherits the new text colour.
+    QPalette tip;
+    tip.setColor(QPalette::Window,palette.color(QPalette::ToolTipBase));
+    QToolTip::setPalette(tip);
 
     auto css=QStringLiteral(R"(
     QWidget { color:palette(text); font-size:14px; selection-background-color:palette(highlight);
