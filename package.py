@@ -13,7 +13,7 @@ import zipfile
 
 # Use the same screenshots and instructions for every desktop package.
 DOCUMENTATION = ["README.md", "CHANGELOG.md", "UPDATES.md", "LICENSE", "THIRD_PARTY.md",
-                 "docs/source-files.tsv", *(f"docs/{name}.png" for name in (
+                 "RELEASE_NOTES.md", "docs/readme-header-1.1.1.png", "docs/source-files.tsv", *(f"docs/{name}.png" for name in (
     "ready", "pending", "admin-ready", "profile", "profile-custom", "home", "standard-empty",
     "update-choice", "update-settings", "update-progress", "update-ready", "update-installed",
     "update-versions", "update-downgrade", "update-footer", "update-offline",

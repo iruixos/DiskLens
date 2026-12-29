@@ -129,7 +129,10 @@ void Updates::disconnectChannel() {
 }
 
 void Updates::send(const QJsonObject &message) {
-    const auto data = QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n';
+    QJsonObject request = message;
+    if (verity.contains("generation") && message["type"] != "sync_preferences" && message["type"] != "started")
+        request["verity_generation"] = verity.value("generation");
+    const auto data = QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n';
     ssize_t written;
     do { written = ::write(writer_, data.constData(), data.size()); } while (written < 0 && errno == EINTR);
     if (written != data.size()) disconnectChannel();
@@ -218,9 +221,10 @@ void Updates::makeDialog() {
             savePreferences();
         });
     }
-    for (auto box:{dialog->automatic,dialog->previews}) {
+    for (auto box:{dialog->automatic,dialog->previews,dialog->hold}) {
         connect(box,&QCheckBox::clicked,this,[this]{if (!first) savePreferences();});
     }
+    connect(dialog->pause,&QComboBox::activated,this,[this](int index){if (index>0) savePreferences();});
     connect(dialog->interval,&QComboBox::activated,this,[this]{if (!first) savePreferences();});
     connect(dialog,&QDialog::finished,this,[this]{
         if (browsing) endBrowse();
@@ -299,13 +303,21 @@ void Updates::savePreferences() {
                         {"include_prereleases",dialog->previews->isChecked()},
                         {"interval",dialog->interval->currentData().toInt()}};
     render();
-    send({{"type",first?"initial_preferences":"preferences"},{"preferences",choices}});
+    if (verity.contains("generation"))
+        send({{"type","sync_preferences"},{"generation",verity.value("generation")},
+              {"pause",dialog->pause->currentData().toString()},
+              {"held",dialog->hold->isChecked()},{"preferences",choices}});
+    else send({{"type",first?"initial_preferences":"preferences"},{"preferences",choices}});
 }
 
 void Updates::applyPreferences(const QJsonObject &choices) {
     preferences=choices;
     dialog->automatic->setChecked(choices["automatic"].toBool());
     dialog->previews->setChecked(choices["include_prereleases"].toBool());
+    dialog->hold->setChecked(verity.value("held").toBool());
+    dialog->hold->setVisible(verity.contains("generation"));
+    dialog->updatePause(verity);
+    dialog->automatic->setText(verity.contains("generation")?"Check at Verity startup":"Check and download updates on startup");
     dialog->interval->setCurrentIndex(dialog->interval->findData(choices["interval"].toInt(6)));
 }
 
@@ -314,7 +326,7 @@ void Updates::schedule(bool initial) {
     startup.stop();
     const int hours=preferences["interval"].toInt();
     if (initial || state!=State::Offline || !hours || !preferences["automatic"].toBool()) retry=0;
-    if (!supported || first || browsing || working() || !preferences["automatic"].toBool() || state==State::Ready) return;
+    if (!verity.isEmpty() || !supported || first || browsing || working() || !preferences["automatic"].toBool() || state==State::Ready) return;
     // Queue the request on the next event loop turn after the launcher's
     // handshake. The launcher owns networking, including on a slow connection.
     if (initial) startup.start(0);
@@ -323,6 +335,7 @@ void Updates::schedule(bool initial) {
 
 void Updates::check(bool automatic) {
     if (!supported || first || browsing || working() || state==State::Ready) return;
+    if ((automatic && !verity.isEmpty()) || verity.value("held").toBool() || verity.value("error").toBool()) return;
     automaticCheck=automatic;
     if (!automatic) retry=0;
     startup.stop();
@@ -415,7 +428,8 @@ void Updates::install() {
 bool Updates::receive(const QJsonObject &msg) {
     const auto type=msg["type"].toString();
     auto choices=msg["preferences"].toObject();
-    if (type=="hello" || type=="saved" || type=="preferences_changed") {
+    if (type=="hello" || type=="coordination") verity=msg["verity"].toObject();
+    if (type=="hello" || type=="saved" || type=="preferences_changed" || type=="coordination") {
         if (!choices["automatic"].isBool() || !choices["include_prereleases"].isBool() ||
             dialog->interval->findData(choices["interval"].toInt(-1))<0) return false;
     }
@@ -430,7 +444,12 @@ bool Updates::receive(const QJsonObject &msg) {
         pending=first || !pendingResult.isEmpty();
         if (pending) notice.start(350);
         schedule(true);
-    } else if (type=="preferences_changed" && !saving && working()) {
+    } else if (type=="coordination" || (type=="preferences_changed" && !saving && working())) {
+        if (type=="coordination") {
+            first=saving=false;
+            startup.stop();
+            periodic.stop();
+        }
         browsing=listing=false;
         selection={};
         applyPreferences(choices);
@@ -438,7 +457,8 @@ bool Updates::receive(const QJsonObject &msg) {
         candidate.clear();
         pending=!pendingResult.isEmpty();
         state=State::Current;
-        detail="Update settings changed in another window. Review the current choices and check again.";
+        detail=msg["saved"].toBool()?"Shared update choices saved.":
+            "Update settings changed in another window. Review the current choices and check again.";
         saveError=false;
         schedule();
     } else if (saving && (type=="saved" || type=="preferences_error")) {
@@ -564,7 +584,7 @@ void Updates::render() {
             if (chosen["prerelease"].toBool()) note+="This is a pre-release. ";
             else if (previews) note+="Installing this version turns off pre-releases. ";
             if (!chosen["prerelease"].toBool() && !chosen["latest"].toBool() && preferences["automatic"].toBool())
-                note+="Automatic checks may offer a newer stable version. ";
+                note+=verity.contains("generation")?"Verity will hold this version. ":"Automatic checks may offer a newer stable version. ";
             note+="DiskLens will verify the AppImage and ask before restarting.";
         } else if (!listing && warning.isEmpty()) {
             note=previews?"No other compatible signed versions are available.":
@@ -615,6 +635,9 @@ void Updates::render() {
         if (!warning.isEmpty()) warning+="\n";
         warning+="Couldn’t save update settings. Your previous choices still apply.";
     }
+    if (verity.value("error").toBool()) warning="Verity settings are unavailable. Check their permissions and reopen DiskLens.";
+    else if (verity.contains("generation") && !browsing && !installing)
+        note="Synced with Verity. Verity runs scheduled checks for this app. "+note;
     dialog->installing=installing;
     dialog->title->setText(title);
     dialog->description->setText(description);
@@ -629,7 +652,7 @@ void Updates::render() {
     dialog->refresh->setVisible(browsing);
     dialog->progress->setVisible(downloading);
     dialog->preferences->setVisible(supported && !installing && !browsing);
-    dialog->preferences->setEnabled(!working());
+    dialog->preferences->setEnabled(!working() && !verity.value("error").toBool());
     dialog->automatic->setVisible(!first);
     dialog->interval->setEnabled(first || dialog->automatic->isChecked());
     dialog->dismiss->setText(browsing?"Back":ready?"Later":"Close");
@@ -643,6 +666,8 @@ void Updates::render() {
     for (auto button:{dialog->enable,dialog->manual}) button->setVisible(first);
     for (auto button:{dialog->enable,dialog->manual,dialog->check,dialog->install,dialog->choose,
                       dialog->prepare,dialog->refresh}) button->setEnabled(!working());
+    if (verity.value("held").toBool() || verity.value("error").toBool()) dialog->check->setEnabled(false);
+    if (verity.value("error").toBool()) dialog->choose->setEnabled(false);
     if (dialog->isVisible()) dialog->fit();
 }
 }

@@ -114,7 +114,7 @@ def stage_updates(appdir, edition):
         raise ValueError(f"Unknown AppImage edition {edition}")
     updater = ROOT / "packaging/updater"
     target = appdir / "usr/updates"
-    for name in ("public.pem", "releases.py", "installation.py", "supervisor.py"):
+    for name in ("public.pem", "coordination.py", "releases.py", "installation.py", "supervisor.py"):
         copy(updater / name, target / name)
     der = subprocess.check_output(["openssl", "pkey", "-pubin", "-in", target / "public.pem", "-outform", "DER"])
     info = dict(app="DiskLens", channel=channel_for(version), edition=edition, version=version,

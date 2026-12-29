@@ -47,7 +47,8 @@ class InventoryTests(unittest.TestCase):
                 verify_guides(self.dist, "1.2.3", 1)
 
     def public_release(self):
-        for name in ("updates-v1.json", "updates-v1.json.sig", "DiskLens-1.2.3-third-party-sources.tar"):
+        for name in ("updates-v1.json", "updates-v1.json.sig", "SHA256SUMS.sig",
+                     "DiskLens-1.2.3-third-party-sources.tar"):
             (self.dist / name).touch()
         return dict(tag_name="release-1.2.3", draft=False, prerelease=False,
                     html_url="https://github.com/iruixos/DiskLens/releases/tag/release-1.2.3",
@@ -56,7 +57,7 @@ class InventoryTests(unittest.TestCase):
 
     def test_public_source_zip_and_description(self):
         release = self.public_release()
-        self.assertEqual(verify_published(self.dist, "1.2.3", 1, release), 15)
+        self.assertEqual(verify_published(self.dist, "1.2.3", 1, release), 16)
         release["assets"] = [a for a in release["assets"] if not a["name"].endswith("-source.zip")]
         release["body"] = "[Guide](./Workshop/guide.md) [Download](dist/1.2.3/app)"
         with self.assertRaises(ValueError) as error:
@@ -84,6 +85,9 @@ class InventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check()
         (self.dist / "DiskLens-1.2.3-third-party-sources.tar").touch()
+        with self.assertRaises(ValueError):
+            self.check()
+        (self.dist / "SHA256SUMS.sig").touch()
         self.assertEqual(len(self.check()[-1]), 2)
         (self.dist / "updates-v1.json").unlink()
         with self.assertRaises(ValueError):

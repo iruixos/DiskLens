@@ -43,7 +43,9 @@ public:
     QLabel *title,*description,*warning,*privacy;
     QProgressBar *progress;
     QWidget *preferences;
-    QCheckBox *automatic,*previews;
+    QCheckBox *automatic,*previews,*hold;
+    QComboBox *pause;
+    void updatePause(const QJsonObject &policy);
     QComboBox *interval,*versions;
     QPushButton *dismiss,*check,*install,*releases,*enable,*manual,*choose,*refresh,*prepare;
     bool installing=false;

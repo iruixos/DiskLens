@@ -261,6 +261,19 @@ def exercise(work, images, screenshots, fuse):
     assert not scenario('choose', 'CHOICE')
     assert not json.loads(profile.read_text())['automatic']
     assert not scenario('idle', 'QUIET')
+    shared = home / '.local/state/org.iruixos.verity/coordination-v1/disklens.json'
+    shared.parent.mkdir(mode=0o700, parents=True)
+    initial = dict(schema=1, app='DiskLens', linked=True, generation=1, holds=[],
+                   automatic=True, interval=12, include_prereleases=False, pause_until=0)
+    shared.write_text(json.dumps(initial))
+    shared.chmod(0o600)
+    saved = profile.read_bytes()
+    assert not scenario('linked', 'SHARED')
+    value = json.loads(shared.read_text())
+    assert value['generation'] == 4 and value['include_prereleases'] and value['pause_until'] > 1
+    assert value['holds'] == [sha256(os.fsencode(image)).hexdigest()]
+    assert profile.read_bytes() == saved
+    shared.unlink()
     assert 'releases/latest/download/updates-v1.json' in scenario('missing', 'HANDLED')
     assert not list(apps.glob('.disklens-*'))
     profile.unlink()

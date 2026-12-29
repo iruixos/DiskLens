@@ -23,6 +23,7 @@ EXIT_UPDATE = 42
 
 # Run under Python -I so imports cannot come from the working directory.
 sys.path.insert(0, str(HERE))
+from coordination import Link, preferences
 from installation import Installation, clean_env, command, digest, regular
 from releases import PICKER_CACHE_SECONDS, UpdateError, publication_dates, require, unique
 
@@ -184,13 +185,15 @@ def leave_previews(install):
     return not preview_target(install) and (install.info['channel'] == 'preview' or install.selected is not None)
 
 
-def restart(install):
+def restart(install, link=None):
     saved = None
     try:
         # Another window may have opted out while this desktop was closing.
         # Serialize a preview exchange with that choice across install paths.
-        preview = preview_target(install)
-        stable = leave_previews(install)
+        # Linked copies use the shared profile lock and channel check in Link.swap.
+        shared = link is not None and link.linked
+        preview = not shared and preview_target(install)
+        stable = not shared and leave_previews(install)
         with locked_profile() if preview or stable else nullcontext() as path:
             if preview and not load_choices()[0]['include_prereleases']:
                 install.check_dirs()
@@ -205,7 +208,7 @@ def restart(install):
                 if previous['include_prereleases']:
                     saved = write_choices(path, dict(previous, include_prereleases=False))
             try:
-                install.swap()
+                link.swap(install) if link is not None else install.swap()
             except (OSError, UpdateError, ValueError):
                 # A directory sync can fail after exchange. Only restore
                 # preview consent if the original is actually back in place.
@@ -257,6 +260,7 @@ class Session:
     def __init__(self, channel, install, info):
         self.channel = channel
         self.install = install
+        self.link = None
         self.info = info
         self.confirmed = None
         self.choices = DEFAULTS.copy()
@@ -297,6 +301,11 @@ class Session:
                 pass
 
     def preferences_changed(self):
+        if self.link.linked:
+            if self.link.refresh():
+                self.share()
+                return True
+            return False
         latest, _ = load_choices()
         if latest == self.choices:
             return False
@@ -311,11 +320,24 @@ class Session:
                     prerelease=choice.prerelease, latest=item.source_tag is None,
                     downgrade=item.number < self.install.current)
 
+    def share(self, *, saved=False, conflict=False):
+        """Invalidate every offer and picker selection tied to an old generation."""
+        self.choices = preferences(self.link.data) if self.link.linked else load_choices()[0]
+        self.invalidate(self.choices)
+        self.send('coordination', verity=self.link.describe(), preferences=self.choices,
+                  saved=saved, conflict=conflict)
+
     def serve(self):
         try:
             with os.fdopen(self.channel[0], 'rb') as stream:
                 started = False
-                while line := stream.readline(4097):
+                self.link = Link('DiskLens', self.install)
+                for line in self.link.messages(stream):
+                    if line is None:
+                        changed = self.link.refresh()
+                        if started and changed:
+                            self.share()
+                        continue
                     if len(line) > 4096 or not line.endswith(b'\n'):
                         break
                     msg = json.loads(line, object_pairs_hook=unique)
@@ -330,13 +352,35 @@ class Session:
                         started = True
                         restarted = acknowledge(self.info)
                         self.choices, first = load_choices() if self.install else (DEFAULTS.copy(), False)
-                        self.send('hello', supported=self.install is not None, revision=self.info['revision'],
+                        if self.link.linked:
+                            self.choices, first = preferences(self.link.data), False
+                        self.send('hello', supported=self.install is not None, verity=self.link.describe(), revision=self.info['revision'],
                                   preferences=self.choices, first=first,
                                   result=os.environ.get('DISKLENS_UPDATE_RESULT', '') if restarted else '')
                         continue
                     try:
                         require(self.install, 'manual')
+                        if self.link.refresh():
+                            self.share(conflict=True)
+                            continue
+                        if kind == 'sync_preferences':
+                            try:
+                                self.link.save(msg)
+                            except (UpdateError, OSError, ValueError, RecursionError):
+                                self.link.refresh()
+                                self.share(conflict=True)
+                            else:
+                                self.share(saved=True)
+                            continue
+                        generation = msg.pop('verity_generation', None)
+                        if ((self.link.linked and (type(generation) is not int
+                                                  or generation != self.link.data['generation']))
+                                or (not self.link.linked and generation is not None)):
+                            self.share(conflict=True)
+                            continue
+                        self.link.validate_request(msg)
                         if (kind == 'preferences' or (first and kind == 'initial_preferences')) and set(msg) == {'type', 'preferences'}:
+                            require(not self.link.linked, 'sync')
                             value = msg.get('preferences')
                             try:
                                 value = save_choices(value, self.choices, initial=kind == 'initial_preferences')
@@ -393,7 +437,11 @@ class Session:
                             # The automatic-update handshake cannot approve a downgrade.
                             require((kind == 'switch') == (self.install.selected is not None), 'selection')
                             require(kind == 'switch' or item.number > self.install.current, 'downgrade')
-                            require(not preview_target(self.install) or load_choices()[0]['include_prereleases'], 'channel')
+                            choices = self.choices if self.link.linked else load_choices()[0]
+                            require(not preview_target(self.install) or choices['include_prereleases'], 'channel')
+                            if self.link.refresh():
+                                self.share(conflict=True)
+                                continue
                             self.install.prepare()
                             self.confirmed = time.monotonic()
                             self.send('quit', id=item.digest)
@@ -447,7 +495,7 @@ def main():
     if (result == EXIT_UPDATE and session.confirmed is not None
             and time.monotonic() - session.confirmed < 60):
         worker.join(timeout=1)
-        return restart(install)
+        return restart(install, session.link)
     return result if result >= 0 else 128 - result
 
 

@@ -101,6 +101,11 @@ static void driveUpdates(lens::Window &window) {
                    !window.findChild<QTimer*>("updatePeriodic")->isActive(),"manual setting ignored");
             return done("QUIET");
         }
+        if (action=="linked" && step==0) {
+            button->click();
+            ++step;
+            return;
+        }
         if (action=="manual" && step==0) {
             button->click();
             ++step;
@@ -113,6 +118,33 @@ static void driveUpdates(lens::Window &window) {
         auto cadence=dialog->findChild<QComboBox*>("updateInterval");
         auto periodic=window.findChild<QTimer*>("updatePeriodic");
         if (dialog->isVisible()) fits(dialog);
+        if (action=="linked") {
+            auto hold=dialog->findChild<QCheckBox*>("keepVersion");
+            auto pause=dialog->findChild<QComboBox*>("pauseChecks");
+            if (!hold->isVisible() || !hold->isEnabled()) return;
+            insist(pause->isVisible() && automatic->isChecked() && cadence->currentData()==12,
+                   "did not adopt the shared schedule");
+            insist(!periodic->isActive() && !window.findChild<QTimer*>("updateStartup")->isActive(),
+                   "another scheduler is active");
+            if (step==1) {
+                insist(!preview->isChecked() && !hold->isChecked(), "wrong initial choices");
+                preview->click();
+            } else if (step==2) {
+                insist(preview->isChecked(), "channel was lost");
+                hold->click();
+            } else if (step==3) {
+                insist(hold->isChecked() && !named("checkUpdates")->isEnabled(), "version hold ignored");
+                int index=pause->findData("week");
+                insist(index>0, "missing pause");
+                pause->setCurrentIndex(index);
+                pause->activated(index);
+            } else if (pause->findData("resume")>0) {
+                insist(preview->isChecked() && hold->isChecked(), "pause reset choices");
+                return done("SHARED");
+            } else return;
+            ++step;
+            return;
+        }
         auto progress=dialog->findChild<QProgressBar*>("updateProgress");
         auto pulse=button->findChild<QVariantAnimation*>("updatePulse");
         if (!progress->isHidden()) {

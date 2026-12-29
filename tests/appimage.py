@@ -21,7 +21,7 @@ from releases import channel_for, suffix
 def verify_updater(image, app, env, tier):
     source = run.BUILD.parent / "packaging/updater"
     folder = app / "usr/updates"
-    scripts = {"releases.py", "installation.py", "supervisor.py", "public.pem"}
+    scripts = {"coordination.py", "releases.py", "installation.py", "supervisor.py", "public.pem"}
     assert {p.name for p in folder.iterdir()} == scripts | {"build.json", "changes.md"}
     for name in scripts:
         assert (folder / name).read_bytes() == (source / name).read_bytes()

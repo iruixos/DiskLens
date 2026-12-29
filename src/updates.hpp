@@ -43,6 +43,7 @@ private:
     void prepareVersion();
     void install();
     void makeDialog();
+    QJsonObject verity;
     void render();
     void open();
     void presentNotice();

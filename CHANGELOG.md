@@ -1,5 +1,10 @@
 # DiskLens release notes
 
+## 1.1.1
+
+- **Optional Verity sync.** Link DiskLens in Verity, then choose your schedule and release channel in either app. Verity handles scheduled checks. Use the footer version for manual checks and signed version changes.
+- **Keep this version** pauses routine upgrades for the current AppImage. Returning to an older version sets that hold automatically when linked. The optional admin helper stays separate.
+
 ## 1.1.0
 
 **Revision 2** fixes hard-to-read tooltips in Skyline. Hover text and backgrounds now follow the selected theme, including when you switch between light and dark themes.

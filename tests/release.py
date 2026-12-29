@@ -17,7 +17,7 @@ import run
 ROOT = run.BUILD.parent
 sys.path.insert(0, str(ROOT))
 from package import COMMON, admin_names, build_version, source_files, verify_admin_package
-from releases import EDITIONS, channel_for, release_label, suffix
+from releases import EDITIONS, channel_for, release_label, suffix, verify_signature
 
 
 def verification_directory(root, version, revision):
@@ -76,6 +76,8 @@ def inventory(dist, version, revision):
     if not metadata and components not in entries:
         components = None
     expected = {binary, native, source, *helpers, image, *metadata, dist / "SHA256SUMS"}
+    if metadata:
+        expected.add(dist / "SHA256SUMS.sig")
     if components:
         expected.add(components)
     expected.update(dist / (p.name + ".sha256") for p in (*helpers, image))
@@ -146,6 +148,8 @@ def verify():
             assert (dist / (file.name + ".sha256")).read_text().splitlines() == [line], file
     assert sorted((dist / "SHA256SUMS").read_text().splitlines()) == sorted(lines), "SHA256SUMS mismatch"
     if metadata:
+        verify_signature((dist / "SHA256SUMS").read_bytes(), (dist / "SHA256SUMS.sig").read_bytes(),
+                         ROOT / "packaging/updater/public.pem")
         subprocess.run([sys.executable, "-B", ROOT / "sign_updates.py", "verify", "--out", dist, image], check=True)
     build = run.BUILD
     if binary.read_bytes() != (build / "disklens").read_bytes():

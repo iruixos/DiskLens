@@ -1,6 +1,6 @@
 # Publishing DiskLens AppImage updates
 
-**DiskLens 1.1.0 revision 2** is a stable correction to the existing release. A writable 1.0.0, 1.1.0 beta, RC1 or original 1.1.0 AppImage can receive it from Latest with either setting for **Include pre-releases**. Builds earlier than 0.10.0alpha3 require a manual upgrade.
+**DiskLens 1.1.1** is a stable release with packaging revision 1. The [release description](RELEASE_NOTES.md) includes the versioned header. Keep all previous releases unchanged.
 
 The desktop checks [iruixos/DiskLens](https://github.com/iruixos/DiskLens). It needs a published release with signed assets. A missing release leaves the running copy alone.
 
@@ -24,18 +24,18 @@ git rev-parse HEAD
 git ls-remote origin refs/heads/main
 ```
 
-Edit the existing **`release-1.1.0`** release and keep the tag at the original commit. Use the [1.1.0 changelog](CHANGELOG.md#110) for the public description. Update both AppImage links to include `-r2` before `.AppImage`. The attached source ZIP contains the correction. GitHub’s automatic archives follow the original tag.
+Create a new stable release for `release-1.1.1` from the reviewed main branch after committing. Use [the release notes](RELEASE_NOTES.md) for the description.
 
-A clean build produces `dist/1.1.0/`. When keeping both revisions, stage revision 2 in `dist/1.1.0-r2/` with the matching checks in `build/portable/1.1.0-r2/`. Match **all 15 files** below. Upload the new AppImage and its checksum before replacing the signed metadata pair. Retire the previous AppImage and its checksum once the new pair is in place. Keep files with identical hashes.
+A clean build produces `dist/1.1.1/`. Check all sixteen assets before publication.
 
 | Files | Count |
 | --- | ---: |
-| `DiskLens-1.1.0-x86_64-r2.AppImage` and its `.sha256` | 2 |
+| `DiskLens-1.1.1-x86_64.AppImage` and its `.sha256` | 2 |
 | `updates-v1.json` and `updates-v1.json.sig` | 2 |
-| `DiskLens-1.1.0-source.zip` and [`DiskLens-1.1.0-third-party-sources.tar`](THIRD_PARTY.md) | 2 |
-| `DiskLens-1.1.0-linux-x86_64` and its `.tar.gz` | 2 |
+| `DiskLens-1.1.1-source.zip` and [`DiskLens-1.1.1-third-party-sources.tar`](THIRD_PARTY.md) | 2 |
+| `DiskLens-1.1.1-linux-x86_64` and its `.tar.gz` | 2 |
 | Three [helper packages](README.md#standalone-helper-packages) and their three `.sha256` files | 6 |
-| `SHA256SUMS` | 1 |
+| `SHA256SUMS` and `SHA256SUMS.sig` | 2 |
 
 GitHub generates two additional source downloads. The named source ZIP has its own contents and checksum and must be attached separately. Only the AppImage is an automatic update target. Its helper packages are embedded before signing.
 
@@ -44,7 +44,7 @@ Leave **Set as a pre-release** off and set this release as **Latest**. After pub
 ## Build the next version
 
 1. Set `version` in `src/window.hpp` and add a single matching `## x.y.z`, `## x.y.zalphaN`, `## x.y.zbetaN` or `## x.y.zrcN` entry to [CHANGELOG.md](CHANGELOG.md). The builder embeds up to 64 KiB of that entry for the offline confirmation. Use simple Markdown. Images and links cannot open external resources.
-2. Set `packageRevision` to 1 for a new version. For a correction that keeps the same version, increment it in a clean tree. The revision adds a suffix such as `-r2` before `.AppImage`. Use the project release label, which retains the existing tag for 1.1.0 revision 2. Never change bytes under a previously signed version and revision.
+2. Set `packageRevision` to 1 for a new version. For a correction that keeps the same version, increment it in a clean tree. The revision adds a suffix such as `-r2` before `.AppImage`. Use the project release label, which retained the tag for 1.1.0 revision 2. Never change bytes under a previously signed version and revision.
 3. Follow the [portable build instructions](README.md#verifying-a-complete-local-release). The standard edition is `x86_64`. A local CPU-specific build has its own identity and can only receive the matching edition. Preserve the portable build's CPU and library requirements.
 4. Review and test the exact files before signing. The commands below assume Bash, the project root and an existing trusted Debian 13 build root. An already signed release skips this build step.
 
@@ -76,7 +76,6 @@ Set the release version to the one you built. Run the following checks on your o
 ```bash
 version=$(./build/disklens --version | cut -d' ' -f2)
 out="dist/$version"
-if [[ "$version" == 1.1.0 && -d dist/1.1.0-r2 ]]; then out=dist/1.1.0-r2; fi
 image=("$out"/DiskLens-"$version"-x86_64*.AppImage)
 "${image[0]}" --appimage-extract-and-run --version
 "${image[0]}" --appimage-extract-and-run --update-info
@@ -87,10 +86,14 @@ Official releases use the configured DiskLens KDE Wallet signing workflow with t
 
 Signing checks the AppImage identity and matches the signature to the bundled public key. It creates both metadata files and refreshes `SHA256SUMS`. It refuses to overwrite existing metadata. The default signature lifetime is 180 days. Use `--days` from 1 to 365 at creation if needed. Check expiry before publishing a build kept locally for a long time. Plan a newer signed release before expiry. An expired manifest cannot authorize a new installation.
 
+Sign the completed `SHA256SUMS` separately with the same DiskLens Ed25519 identity. This covers the native executable, archives, helper packages, AppImage and both update files. The four sidecar hashes must agree with this list. Preserve the exact signed bytes.
+
 ### Verify locally
 
 ```bash
 python3 -B sign_updates.py verify --out "$out" "${image[@]}"
+openssl pkeyutl -verify -pubin -inkey packaging/updater/public.pem -rawin \
+  -in "$out/SHA256SUMS" -sigfile "$out/SHA256SUMS.sig"
 (cd "$out" && sha256sum -c SHA256SUMS)
 make test-release
 ```
@@ -107,7 +110,7 @@ curl -fsSL https://api.github.com/repos/iruixos/DiskLens/releases/latest | pytho
 python3 -B sign_updates.py verify --github --out "$out" "${image[@]}"
 ```
 
-The first check compares the supplied GitHub response against the local signed folder. It checks release flags, tag, all 15 names, sizes, upload states and SHA-256 values, and flags links to local release files in the description. For a preview, use the API endpoint `releases/tags/<tag>` instead of `releases/latest`.
+The first check compares the supplied GitHub response against the local signed folder. It checks release flags, tag, all 16 names, sizes, upload states and SHA-256 values, and flags links to local release files in the description. For a preview, use the API endpoint `releases/tags/<tag>` instead of `releases/latest`.
 
 Only `verify --github` contacts GitHub from the signer. It compares the public metadata and streams the download through the same size and SHA-256 checks used in DiskLens. A numeric release deliberately marked as a pre-release also needs `--prerelease`. For signed preview versions the signer uses the preview route automatically.
 
@@ -115,7 +118,7 @@ Only `verify --github` contacts GitHub from the signer. It compares the public m
 - With **Include pre-releases** enabled, a pre-release installation first takes a newer signed stable build if available. Otherwise DiskLens also reads [releases.atom](https://github.com/iruixos/DiskLens/releases.atom), tries up to five distinct release tags from this repository and chooses the highest compatible authenticated version. This works before the first stable release. Feed titles, dates and tags never determine version order.
 - The client rejects different signed downloads for the same version, revision and edition. If a preview signature is missing or invalid and no verified upgrade is available, it reports the verification problem. Bare tags without manifests, expired releases and other editions are skipped.
 
-For a live test, use separate writable copies of the original 1.1.0, 1.0.0 and RC1 revision 3. Check with **Include pre-releases** off and on. Each copy should offer 1.1.0 revision 2. Try **Later**, then select the pulsing version and **Restart & install**. Confirm the new version and bundled notes, then close and relaunch. The confirmation should appear only once.
+For a live test, use separate writable copies of the 1.1.0 revision 2, 1.0.0 and RC1 revision 3. Check with **Include pre-releases** off and on. Each copy should offer 1.1.1 revision 1. Try **Later**, then select the pulsing version and **Restart & install**. Confirm the new version and bundled notes, then close and relaunch. The confirmation should appear only once.
 
 ## Return to stable
 
@@ -142,3 +145,13 @@ Progress messages include the version, revision and byte count from the signed m
 The installer stages a verified executable in an owner-only `.disklens-update-…` directory beside the AppImage. It rechecks the signed metadata, file identities and hashes before replacement. After explicit approval and a clean exit it uses Linux atomic file exchange, preserves the launch path and opens the new image without scan arguments. A failed startup restores the previous copy if the identities and locks still match. A slow process is left to finish without starting another GUI. A known failed build is blocked from an automatic retry.
 
 Keep the hidden directory private and out of releases. It can contain the previous or deferred image plus recovery and rollback-protection records. If the machine loses power during installation, try the normal installed path first. If the copy cannot open, close all instances and install a trusted, verified public AppImage manually. Avoid running a leftover partial download or clearing the recovery state during an update.
+
+## Sharing update choices
+
+The AppImage supervisor uses coordination v1 after explicit linking in Verity. The file is `$XDG_STATE_HOME/org.iruixos.verity/coordination-v1/disklens.json`, falling back to `~/.local/state`. The shared directory is private. Writes use an exclusive advisory lock, a checked generation and atomic replacement. A separate `verity.json` supplies the global pause. The on-disk record contains release preferences and SHA-256 identifiers derived from absolute paths, never a launch command or download location.
+
+Automatic checks move to Verity while linked. Manual operations still require this app’s normal approval and signature checks. Keep the original signing key and existing replay, failed-build and pending-trial checks. A version selection holds that copy. Selecting stable opts linked clients out of previews. A pause delays scheduled checks and reminders. A hold keeps routine upgrades off until resumed. A global pause and an app pause can overlap.
+
+The supervisor listens for local changes while the GUI is open and checks again before acting. A changed generation invalidates existing offers and version selections. Reopen the update panel and review the current choices after a conflict. A malformed or insecure profile blocks the shared operation. Unlinking restores the independent client preferences. A release that predates coordination cannot read the profile. Use Verity to manage an older copy without an updater.
+
+Run `python3 -B -m unittest discover -s tests -p test_coordination.py` to exercise both directions, stale edits, live linking, holds and calendar deadlines under a temporary account.
